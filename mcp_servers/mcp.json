@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "college-info": {
+      "command": "python",
+      "args": ["mcp_servers/college_mcp.py"]
+    },
+    "indian-stock": {
+      "command": "python",
+      "args": ["mcp_servers/indian_stock_market_mcp.py"]
+    }
+  }
+}

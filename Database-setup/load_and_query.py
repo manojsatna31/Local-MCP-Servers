@@ -43,9 +43,13 @@ import csv
 import sqlite3
 from pathlib import Path
 
-BASE = Path(__file__).parent
-DEFAULT_DB = BASE / "college_university.db"
-DEFAULT_CSV_DIR = BASE / "csv"
+BASE = Path(__file__).resolve().parent
+DEFAULT_CSV_DIR = BASE / "college_csv_data"
+DEFAULT_DB = BASE.parent / "college_db" / "college_university.db"
+
+DEFAULT_CSV_DIR.mkdir(parents=True, exist_ok=True)
+DEFAULT_DB.parent.mkdir(parents=True, exist_ok=True)
+
 
 # table -> (csv file, columns in order)
 TABLES = {
@@ -428,6 +432,126 @@ def q_students_with_fees_and_results(conn, student_id):
         FROM students s LEFT JOIN student_fees f ON f.student_id=s.student_id
         WHERE s.student_id=?
     """, (student_id,)).fetchone()
+def q_scholarship_vs_performance(conn):
+    """13. Compare academic performance and attendance of scholarship vs non-scholarship students."""
+    return conn.execute("""
+        SELECT s.scholarship_status,
+               COUNT(DISTINCT s.student_id) AS student_count,
+               ROUND(AVG(ur.percentage), 1) AS avg_exam_pct,
+               SUM(CASE WHEN ur.pass_fail_status = 'Fail' THEN 1 ELSE 0 END) AS total_subject_fails
+        FROM students s
+        JOIN university_results ur ON s.student_id = ur.student_id
+        GROUP BY s.scholarship_status
+        ORDER BY avg_exam_pct DESC
+    """).fetchall()
+
+
+def q_subject_failure_hotspots(conn, limit=10):
+    """14. Identify subjects/papers with the highest failure rates across universities."""
+    return conn.execute("""
+        SELECT subject_code, subject_name, course_name,
+               COUNT(*) AS total_appeared,
+               SUM(CASE WHEN pass_fail_status = 'Fail' THEN 1 ELSE 0 END) AS fail_count,
+               ROUND(100.0 * SUM(CASE WHEN pass_fail_status = 'Fail' THEN 1 ELSE 0 END) / COUNT(*), 1) AS fail_rate_pct,
+               ROUND(AVG(percentage), 1) AS avg_marks_pct
+        FROM university_results
+        GROUP BY subject_code, subject_name, course_name
+        HAVING COUNT(*) >= 5
+        ORDER BY fail_rate_pct DESC, fail_count DESC
+        LIMIT ?
+    """, (limit,)).fetchall()
+
+
+def q_attendance_vs_marks_correlation(conn):
+    """15. Group students into attendance brackets to see impact on exam pass rates."""
+    return conn.execute("""
+        SELECT CASE
+                   WHEN a.attendance_percentage >= 85 THEN '85%+ (High)'
+                   WHEN a.attendance_percentage >= 75 THEN '75% - 84% (Safe)'
+                   WHEN a.attendance_percentage >= 60 THEN '60% - 74% (Warning)'
+                   ELSE 'Below 60% (Critical)'
+               END AS attendance_band,
+               COUNT(DISTINCT ur.student_id) AS students,
+               ROUND(AVG(ur.percentage), 1) AS avg_percentage,
+               ROUND(100.0 * SUM(CASE WHEN ur.pass_fail_status = 'Pass' THEN 1 ELSE 0 END) / COUNT(*), 1) AS pass_rate_pct
+        FROM attendance a
+        JOIN university_results ur ON a.student_id = ur.student_id
+        GROUP BY attendance_band
+        ORDER BY avg_percentage DESC
+    """).fetchall()
+
+
+def q_overloaded_faculty(conn, min_subjects=3):
+    """16. Find Permanent vs Contract faculty teaching above threshold subjects and their salary per subject."""
+    return conn.execute("""
+        SELECT f.faculty_id, f.faculty_name, f.department, f.employment_type,
+               f.salary, COUNT(fs.subject_code) AS assigned_subjects,
+               ROUND(f.salary * 1.0 / NULLIF(COUNT(fs.subject_code), 0), 0) AS cost_per_subject
+        FROM faculty f
+        JOIN faculty_subjects fs ON f.faculty_id = fs.faculty_id
+        GROUP BY f.faculty_id
+        HAVING COUNT(fs.subject_code) >= ?
+        ORDER BY assigned_subjects DESC, f.salary DESC
+    """, (min_subjects,)).fetchall()
+
+
+def q_college_fee_recovery_efficiency(conn, limit=10):
+    """17. Rank colleges by percentage of total billed fees actually collected."""
+    return conn.execute("""
+        SELECT college_name,
+               COUNT(DISTINCT student_id) AS students,
+               SUM(total_fee) AS total_billed,
+               SUM(paid_fee) AS total_collected,
+               SUM(pending_fee) AS total_pending,
+               ROUND(100.0 * SUM(paid_fee) / NULLIF(SUM(total_fee), 0), 1) AS collection_rate_pct
+        FROM fee_records
+        GROUP BY college_name
+        ORDER BY collection_rate_pct ASC, total_pending DESC
+        LIMIT ?
+    """, (limit,)).fetchall()
+
+
+def q_repeat_backlog_students(conn, min_fails=2, limit=15):
+    """18. Students failing 2 or more subjects in the same semester who need remedial mentoring."""
+    return conn.execute("""
+        SELECT ur.student_id, ur.student_name, ur.college_name, ur.course_name, ur.semester,
+               COUNT(*) AS subjects_taken,
+               SUM(CASE WHEN ur.pass_fail_status = 'Fail' THEN 1 ELSE 0 END) AS failed_subjects,
+               GROUP_CONCAT(CASE WHEN ur.pass_fail_status = 'Fail' THEN ur.subject_name END, ', ') AS failed_subject_list
+        FROM university_results ur
+        GROUP BY ur.student_id, ur.semester
+        HAVING failed_subjects >= ?
+        ORDER BY failed_subjects DESC, ur.student_name ASC
+        LIMIT ?
+    """, (min_fails, limit)).fetchall()
+
+
+def q_senior_contract_faculty_gap(conn, min_exp=8):
+    """19. Experienced Contract faculty (8+ yrs) vs Permanent pay gap by department."""
+    return conn.execute("""
+        SELECT department,
+               employment_type,
+               COUNT(*) AS senior_staff_count,
+               ROUND(AVG(years_of_experience), 1) AS avg_exp,
+               ROUND(AVG(salary), 0) AS avg_salary
+        FROM faculty
+        WHERE years_of_experience >= ?
+        GROUP BY department, employment_type
+        ORDER BY department, employment_type
+    """, (min_exp,)).fetchall()
+
+
+def q_grace_marks_candidates(conn, passing_mark=40, margin=5, limit=15):
+    """20. Borderline failed papers within 5 marks of passing (revaluation/grace mark candidates)."""
+    return conn.execute("""
+        SELECT student_id, student_name, university_name, course_name, semester,
+               subject_name, marks_obtained, (? - marks_obtained) AS marks_needed
+        FROM university_results
+        WHERE pass_fail_status = 'Fail'
+          AND marks_obtained >= (? - ?)
+        ORDER BY marks_needed ASC, student_name ASC
+        LIMIT ?
+    """, (passing_mark, passing_mark, margin, limit)).fetchall()
 
 def demo(conn):
     print("\n=== 1. Top 10 Colleges by Students ===")
@@ -468,6 +592,8 @@ def demo(conn):
         print(dict(r))
     print("\n=== 12. Table Counts ===")
     print(table_counts(conn))
+
+
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
