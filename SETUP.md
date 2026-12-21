@@ -43,6 +43,13 @@ python -c "import fastapi, streamlit, langchain_chroma, flashrank; print('Depend
 python load_and_query.py --load
 
 
+
+## New LIb
+pip install aiosqlite
+pip install aiohttp
+pip install polars
+
+
 ### Test MCP Server
 npx @modelcontextprotocol/inspector python mcp_servers/college_mcp.py
 
