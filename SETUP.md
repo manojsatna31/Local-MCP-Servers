@@ -61,4 +61,4 @@ go install github.com/mark3labs/mcphost@latest
 mcphost -m ollama:qwen3.8:latest --config "D:\Tech-Work\ollama_mcp.json"
 
 
-export OPENROUTER_API_KEY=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
+

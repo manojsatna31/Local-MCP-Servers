@@ -6,18 +6,31 @@ Uses: FastMCP, aiosqlite (async), pydantic (validation)
 
 import os
 import re
+import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastmcp import FastMCP
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from logging_setup import get_logger
+
+load_dotenv()
+
 mcp = FastMCP("College Info Server")
+
+logger = get_logger("college_mcp")
 
 BASE = Path(__file__).resolve().parent
 DB_PATH = Path(
     os.getenv("COLLEGE_DB_PATH", BASE.parent / "college_db" / "college_university.db")
 )
 
-MAX_ROWS = 200
+
+MAX_ROWS = int(os.getenv("COLLEGE_MAX_ROWS", "200"))
 FORBIDDEN = (
     "insert",
     "update",
@@ -80,6 +93,14 @@ class StudentResponse(BaseModel):
     def sem_must_be_positive(cls, v):
         if v < 1:
             raise ValueError("current_semester must be >= 1")
+        return v
+
+    @field_validator("avg_university_pct", mode="before")
+    @classmethod
+    def _avg_pct_none_to_zero(cls, v):
+        """Convert NULL avg_university_pct to 0.0 for students without results."""
+        if v is None:
+            return 0.0
         return v
 
     model_config = {"populate_by_name": True}
@@ -207,6 +228,7 @@ def _fmt_pct(value) -> str:
 @mcp.tool()
 async def list_tables(source: str = "college_main") -> list[str]:
     """List the available tables in a configured college database (async)."""
+    logger.debug("list_tables called", extra={"source": source})
     conn = await get_async_connection(source)
     try:
         rows = list(
@@ -214,7 +236,12 @@ async def list_tables(source: str = "college_main") -> list[str]:
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
             )
         )
-        return [r["name"] for r in rows]
+        table_names = [r["name"] for r in rows]
+        logger.info(
+            "list_tables completed",
+            extra={"source": source, "table_count": len(table_names)},
+        )
+        return table_names
     finally:
         await conn.close()
 
@@ -222,6 +249,7 @@ async def list_tables(source: str = "college_main") -> list[str]:
 @mcp.tool()
 async def describe_table(table_name: str, source: str = "college_main") -> dict:
     """Describe the columns and constraints of a database table (async)."""
+    logger.debug("describe_table called", extra={"table": table_name, "source": source})
     conn = await get_async_connection(source)
     try:
         # Verify table exists
@@ -234,7 +262,7 @@ async def describe_table(table_name: str, source: str = "college_main") -> dict:
         if table_name not in tables:
             raise ValueError(f"Unknown table: {table_name}. Available: {tables}")
         cols = await conn.execute_fetchall(f"PRAGMA table_info({table_name})")
-        return {
+        result = {
             "table": table_name,
             "columns": [
                 {
@@ -247,6 +275,11 @@ async def describe_table(table_name: str, source: str = "college_main") -> dict:
                 for c in cols
             ],
         }
+        logger.info(
+            "describe_table completed",
+            extra={"table": table_name, "column_count": len(result["columns"])},
+        )
+        return result
     finally:
         await conn.close()
 
@@ -256,17 +289,30 @@ async def read_query(sql: str, limit: int = 50, source: str = "college_main") ->
     """Execute a read-only SELECT query and return a bounded result set (async)."""
     sql = await validate_select_async(sql)
     limit = min(max(1, limit), MAX_ROWS)
+    logger.debug(
+        "read_query called",
+        extra={"source": source, "limit": limit, "sql_length": len(sql)},
+    )
     conn = await get_async_connection(source)
     try:
         all_rows = list(await conn.execute_fetchall(sql))
         truncated = len(all_rows) > limit
         all_rows = all_rows[:limit]
         rows_dict = [dict(r) for r in all_rows]
-        return {
+        result = {
             "row_count": len(rows_dict),
             "truncated": truncated,
             "rows": rows_dict,
         }
+        logger.info(
+            "read_query completed",
+            extra={
+                "source": source,
+                "row_count": len(rows_dict),
+                "truncated": truncated,
+            },
+        )
+        return result
     finally:
         await conn.close()
 
@@ -284,6 +330,15 @@ async def list_colleges(
     source: str = "college_main",
 ) -> list[CollegeResponse]:
     """List colleges, with optional city and college-type filters (async, pydantic)."""
+    logger.debug(
+        "list_colleges called",
+        extra={
+            "source": source,
+            "city": bool(city),
+            "college_type": bool(college_type),
+            "limit": limit,
+        },
+    )
     q = """SELECT college_id, college_name, city, state, college_type,
                   university_affiliation, total_students_registered,
                   total_faculty_members
@@ -300,7 +355,12 @@ async def list_colleges(
     conn = await get_async_connection(source)
     try:
         rows = await conn.execute_fetchall(q, params)
-        return [CollegeResponse.model_validate(dict(r)) for r in rows]
+        result = [CollegeResponse.model_validate(dict(r)) for r in rows]
+        logger.info(
+            "list_colleges completed",
+            extra={"source": source, "college_count": len(result)},
+        )
+        return result
     finally:
         await conn.close()
 
@@ -310,6 +370,9 @@ async def student_profile(
     student_id: str, source: str = "college_main"
 ) -> StudentResponse | dict:
     """Return a student's profile, fee summary, and academic counts (async)."""
+    logger.debug(
+        "student_profile called", extra={"student_id": student_id, "source": source}
+    )
     conn = await get_async_connection(source)
     try:
         rows = list(
@@ -335,8 +398,17 @@ async def student_profile(
             )
         )
         if not rows:
+            logger.info(
+                "student_profile not found",
+                extra={"student_id": student_id, "source": source},
+            )
             return {"error": f"Student not found: {student_id}"}
-        return StudentResponse.model_validate(dict(rows[0]))
+        result = StudentResponse.model_validate(dict(rows[0]))
+        logger.info(
+            "student_profile completed",
+            extra={"student_id": student_id, "source": source, "found": True},
+        )
+        return result
     finally:
         await conn.close()
 
@@ -351,6 +423,17 @@ async def search_students(
     source: str = "college_main",
 ) -> list[dict]:
     """Search for students using name, college, course, and status filters (async)."""
+    logger.debug(
+        "search_students called",
+        extra={
+            "source": source,
+            "name_like": bool(name_like),
+            "college_id": bool(college_id),
+            "course": bool(course),
+            "status": status,
+            "limit": limit,
+        },
+    )
     q = """SELECT student_id, student_name, college_name, course_enrolled,
                   current_semester, roll_number, student_status
            FROM students WHERE 1=1"""
@@ -373,7 +456,12 @@ async def search_students(
     conn = await get_async_connection(source)
     try:
         rows = await conn.execute_fetchall(q, params)
-        return [dict(r) for r in rows]
+        result = [dict(r) for r in rows]
+        logger.info(
+            "search_students completed",
+            extra={"source": source, "result_count": len(result)},
+        )
+        return result
     finally:
         await conn.close()
 
@@ -383,6 +471,10 @@ async def fee_defaulters(
     min_outstanding: int = 20000, limit: int = 20, source: str = "college_main"
 ) -> list[FeeDefaulterResponse]:
     """List students whose outstanding fees meet a minimum threshold (async)."""
+    logger.debug(
+        "fee_defaulters called",
+        extra={"source": source, "min_outstanding": min_outstanding, "limit": limit},
+    )
     conn = await get_async_connection(source)
     try:
         rows = await conn.execute_fetchall(
@@ -397,7 +489,12 @@ async def fee_defaulters(
         """,
             (min_outstanding, limit),
         )
-        return [FeeDefaulterResponse.model_validate(dict(r)) for r in rows]
+        result = [FeeDefaulterResponse.model_validate(dict(r)) for r in rows]
+        logger.info(
+            "fee_defaulters completed",
+            extra={"source": source, "defaulter_count": len(result)},
+        )
+        return result
     finally:
         await conn.close()
 
@@ -407,6 +504,9 @@ async def college_summary(
     college_id: str, source: str = "college_main"
 ) -> CollegeSummaryResponse | dict:
     """Summarize students, staff, departments, and fee totals for a college (async)."""
+    logger.debug(
+        "college_summary called", extra={"college_id": college_id, "source": source}
+    )
     conn = await get_async_connection(source)
     try:
         rows = await conn.execute_fetchall(
@@ -423,8 +523,17 @@ async def college_summary(
             (college_id,),
         )
         if not rows:
+            logger.info(
+                "college_summary not found",
+                extra={"college_id": college_id, "source": source},
+            )
             return {"error": f"College not found: {college_id}"}
-        return CollegeSummaryResponse.model_validate(dict(next(iter(rows))))
+        result = CollegeSummaryResponse.model_validate(dict(next(iter(rows))))
+        logger.info(
+            "college_summary completed",
+            extra={"college_id": college_id, "source": source, "found": True},
+        )
+        return result
     finally:
         await conn.close()
 
@@ -432,7 +541,8 @@ async def college_summary(
 @mcp.tool()
 async def list_sources() -> list[dict]:
     """List every configured data source and its access properties (async)."""
-    return [
+    logger.debug("list_sources called")
+    result = [
         {
             "id": s.id,
             "description": s.description,
@@ -441,6 +551,8 @@ async def list_sources() -> list[dict]:
         }
         for s in SOURCES.values()
     ]
+    logger.info("list_sources completed", extra={"source_count": len(result)})
+    return result
 
 
 @mcp.resource("datasources://overview")

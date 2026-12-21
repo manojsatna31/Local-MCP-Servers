@@ -24,7 +24,7 @@ LOG_FORMAT = "% (asctime)s | %(levelname)-8s | %(name)s | %(message)s".replace(
     "% ", "%"
 )
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
-DEFAULT_LOG_FILE = "logs/agent.log"
+DEFAULT_LOG_FILE = "logs/mcp-servers.log"
 DEFAULT_MAX_BYTES = 10 * 1024 * 1024  # 10 MB
 DEFAULT_BACKUP_COUNT = 5
 _HANDLER_MARKER = "_localai_shared_handler"

@@ -4,12 +4,26 @@ Async FastMCP server wrapping blocking yfinance calls via asyncio.to_thread.
 """
 
 import asyncio
+import os
+import sys
+from pathlib import Path
 
 import pandas as pd
 import yfinance as yf
+from dotenv import load_dotenv
 from fastmcp import FastMCP
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from logging_setup import get_logger
+
+load_dotenv()
+
 mcp = FastMCP("Indian Stock Market Server")
+
+logger = get_logger("stock_market_mcp")
 
 INDEX_TICKERS = {
     "NIFTY50": "^NSEI",
@@ -89,6 +103,10 @@ async def _run_yf(fn, timeout: int = 20):
     try:
         return await asyncio.wait_for(asyncio.to_thread(fn), timeout=timeout)
     except TimeoutError:
+        logger.warning(
+            "Yahoo Finance call timed out",
+            extra={"timeout_seconds": timeout},
+        )
         raise TimeoutError(f"Yahoo Finance call exceeded {timeout}s")
 
 
@@ -105,6 +123,10 @@ async def get_stock_quote(symbol: str, exchange: str = "NSE") -> str:
     :param exchange: 'NSE' or 'BSE'. Defaults to 'NSE'.
     """
     ticker_symbol = get_ticker(symbol, exchange)
+    logger.debug(
+        "get_stock_quote called",
+        extra={"symbol": symbol, "exchange": exchange, "ticker": ticker_symbol},
+    )
     try:
 
         def _work():
@@ -133,6 +155,10 @@ async def get_stock_quote(symbol: str, exchange: str = "NSE") -> str:
 
         data = await _run_yf(_work)
         if not data:
+            logger.info(
+                "get_stock_quote no data",
+                extra={"symbol": symbol, "exchange": exchange},
+            )
             return f"Could not retrieve data for {symbol} on {exchange}."
 
         response = f"**{symbol.upper()} ({exchange})**\n"
@@ -143,8 +169,16 @@ async def get_stock_quote(symbol: str, exchange: str = "NSE") -> str:
         response += f"- **P/E Ratio:** {data['pe'] if data['pe'] else 'N/A'}\n"
         if data["market_cap"]:
             response += f"- **Market Cap:** {format_inr(data['market_cap'] / 1e7)} Cr\n"
+        logger.info(
+            "get_stock_quote completed",
+            extra={"symbol": symbol, "exchange": exchange},
+        )
         return response
     except Exception as e:
+        logger.exception(
+            "get_stock_quote failed",
+            extra={"symbol": symbol, "exchange": exchange},
+        )
         return f"Error fetching quote for {symbol}: {e!s}"
 
 
@@ -166,6 +200,16 @@ async def get_stock_history(
     """
     ticker_symbol = get_ticker(symbol, exchange)
     limit = min(max(1, limit), 200)
+    logger.debug(
+        "get_stock_history called",
+        extra={
+            "symbol": symbol,
+            "exchange": exchange,
+            "period": period,
+            "interval": interval,
+            "limit": limit,
+        },
+    )
     try:
 
         def _work():
@@ -173,6 +217,10 @@ async def get_stock_history(
 
         df = await _run_yf(_work)
         if df is None or df.empty:
+            logger.info(
+                "get_stock_history no data",
+                extra={"symbol": symbol, "exchange": exchange},
+            )
             return f"No historical data found for {symbol}."
 
         df = df.copy()
@@ -185,11 +233,20 @@ async def get_stock_history(
         except Exception:
             table = subset.to_string()
 
-        return (
+        response = (
             f"**Historical Data for {symbol.upper()} ({period}, "
             f"last {len(subset)} rows)**\n\n{table}"
         )
+        logger.info(
+            "get_stock_history completed",
+            extra={"symbol": symbol, "exchange": exchange, "row_count": len(subset)},
+        )
+        return response
     except Exception as e:
+        logger.exception(
+            "get_stock_history failed",
+            extra={"symbol": symbol, "exchange": exchange},
+        )
         return f"Error fetching historical data for {symbol}: {e!s}"
 
 
@@ -201,6 +258,10 @@ async def get_stock_news(symbol: str, exchange: str = "NSE") -> str:
     :param exchange: 'NSE' or 'BSE'. Defaults to 'NSE'.
     """
     ticker_symbol = get_ticker(symbol, exchange)
+    logger.debug(
+        "get_stock_news called",
+        extra={"symbol": symbol, "exchange": exchange},
+    )
     try:
 
         def _work():
@@ -208,6 +269,10 @@ async def get_stock_news(symbol: str, exchange: str = "NSE") -> str:
 
         news = await _run_yf(_work)
         if not news:
+            logger.info(
+                "get_stock_news no data",
+                extra={"symbol": symbol, "exchange": exchange},
+            )
             return f"No recent news found for {symbol}."
 
         response = f"**Latest News for {symbol.upper()}**\n\n"
@@ -228,8 +293,20 @@ async def get_stock_news(symbol: str, exchange: str = "NSE") -> str:
                 f"{i + 1}. **{title}**\n"
                 f"   *Source: {publisher}* | [Read More]({link})\n\n"
             )
+        logger.info(
+            "get_stock_news completed",
+            extra={
+                "symbol": symbol,
+                "exchange": exchange,
+                "news_count": min(len(news), 5),
+            },
+        )
         return response
     except Exception as e:
+        logger.exception(
+            "get_stock_news failed",
+            extra={"symbol": symbol, "exchange": exchange},
+        )
         return f"Error fetching news for {symbol}: {e!s}"
 
 
@@ -241,6 +318,10 @@ async def get_company_info(symbol: str, exchange: str = "NSE") -> str:
     :param exchange: 'NSE' or 'BSE'. Defaults to 'NSE'.
     """
     ticker_symbol = get_ticker(symbol, exchange)
+    logger.debug(
+        "get_company_info called",
+        extra={"symbol": symbol, "exchange": exchange, "ticker": ticker_symbol},
+    )
     try:
 
         def _work():
@@ -248,6 +329,10 @@ async def get_company_info(symbol: str, exchange: str = "NSE") -> str:
 
         info = await _run_yf(_work)
         if not info:
+            logger.info(
+                "get_company_info no data",
+                extra={"symbol": symbol, "exchange": exchange},
+            )
             return f"Could not retrieve company info for {symbol}."
 
         name = info.get("longName") or info.get("shortName") or symbol.upper()
@@ -270,8 +355,16 @@ async def get_company_info(symbol: str, exchange: str = "NSE") -> str:
         response += f"- **52-Week Low:** {format_inr(info.get('fiftyTwoWeekLow'))}\n"
         response += f"- **Dividend Yield:** {dy_str}\n"
         response += f"- **Summary:** {summary}\n"
+        logger.info(
+            "get_company_info completed",
+            extra={"symbol": symbol, "exchange": exchange},
+        )
         return response
     except Exception as e:
+        logger.exception(
+            "get_company_info failed",
+            extra={"symbol": symbol, "exchange": exchange},
+        )
         return f"Error fetching company info for {symbol}: {e!s}"
 
 
@@ -288,9 +381,17 @@ async def get_index(index_name: str) -> str:
         key, index_name if index_name.startswith("^") else None
     )
     if not ticker_symbol:
+        logger.warning(
+            "get_index received unknown index",
+            extra={"index_name": index_name},
+        )
         available = ", ".join(sorted(set(INDEX_TICKERS.keys())))
         return f"Unknown index '{index_name}'. Try one of: {available}"
 
+    logger.debug(
+        "get_index called",
+        extra={"index_name": index_name, "ticker": ticker_symbol},
+    )
     try:
 
         def _work():
@@ -298,8 +399,20 @@ async def get_index(index_name: str) -> str:
 
         hist = await _run_yf(_work)
         if hist is None or hist.empty:
+            logger.info(
+                "get_index no data",
+                extra={"index_name": index_name, "ticker": ticker_symbol},
+            )
             return f"Could not retrieve data for index {index_name} ({ticker_symbol})."
         if len(hist) < 2:
+            logger.info(
+                "get_index insufficient data",
+                extra={
+                    "index_name": index_name,
+                    "ticker": ticker_symbol,
+                    "row_count": len(hist),
+                },
+            )
             return f"Insufficient data for index {index_name}."
 
         latest = hist.iloc[-1]
@@ -317,8 +430,16 @@ async def get_index(index_name: str) -> str:
         response += f"- **Day High:** {float(latest['High']):,.2f}\n"
         response += f"- **Day Low:** {float(latest['Low']):,.2f}\n"
         response += f"- **Open:** {float(latest['Open']):,.2f}\n"
+        logger.info(
+            "get_index completed",
+            extra={"index_name": index_name, "ticker": ticker_symbol},
+        )
         return response
     except Exception as e:
+        logger.exception(
+            "get_index failed",
+            extra={"index_name": index_name, "ticker": ticker_symbol},
+        )
         return f"Error fetching index {index_name}: {e!s}"
 
 
@@ -330,6 +451,10 @@ async def get_key_stats(symbol: str, exchange: str = "NSE") -> str:
     :param exchange: 'NSE' or 'BSE'. Defaults to 'NSE'.
     """
     ticker_symbol = get_ticker(symbol, exchange)
+    logger.debug(
+        "get_key_stats called",
+        extra={"symbol": symbol, "exchange": exchange, "ticker": ticker_symbol},
+    )
     try:
 
         def _work():
@@ -337,6 +462,10 @@ async def get_key_stats(symbol: str, exchange: str = "NSE") -> str:
 
         info = await _run_yf(_work)
         if not info:
+            logger.info(
+                "get_key_stats no data",
+                extra={"symbol": symbol, "exchange": exchange},
+            )
             return f"Could not retrieve key stats for {symbol}."
 
         def g(k, d="N/A"):
@@ -371,8 +500,16 @@ async def get_key_stats(symbol: str, exchange: str = "NSE") -> str:
         response += f"- **52-Week High:** {format_inr(info.get('fiftyTwoWeekHigh'))}\n"
         response += f"- **52-Week Low:** {format_inr(info.get('fiftyTwoWeekLow'))}\n"
         response += f"- **Avg Volume (10d):** {g('averageVolume10days')}\n"
+        logger.info(
+            "get_key_stats completed",
+            extra={"symbol": symbol, "exchange": exchange},
+        )
         return response
     except Exception as e:
+        logger.exception(
+            "get_key_stats failed",
+            extra={"symbol": symbol, "exchange": exchange},
+        )
         return f"Error fetching key stats for {symbol}: {e!s}"
 
 
@@ -387,6 +524,15 @@ async def get_corporate_actions(
     :param exchange: 'NSE' or 'BSE'. Defaults to 'NSE'.
     """
     ticker_symbol = get_ticker(symbol, exchange)
+    logger.debug(
+        "get_corporate_actions called",
+        extra={
+            "symbol": symbol,
+            "exchange": exchange,
+            "ticker": ticker_symbol,
+            "limit": limit,
+        },
+    )
     try:
 
         def _work():
@@ -394,6 +540,10 @@ async def get_corporate_actions(
 
         actions = await _run_yf(_work)
         if actions is None or actions.empty:
+            logger.info(
+                "get_corporate_actions no data",
+                extra={"symbol": symbol, "exchange": exchange},
+            )
             return f"No corporate action history found for {symbol}."
 
         limit = min(max(1, limit), 50)
@@ -418,8 +568,20 @@ async def get_corporate_actions(
         response += f"- **Events shown:** {len(actions)} (most recent)\n"
         response += f"- **Total dividends (all-time):** {format_inr(total_div)}\n\n"
         response += table
+        logger.info(
+            "get_corporate_actions completed",
+            extra={
+                "symbol": symbol,
+                "exchange": exchange,
+                "event_count": len(actions),
+            },
+        )
         return response
     except Exception as e:
+        logger.exception(
+            "get_corporate_actions failed",
+            extra={"symbol": symbol, "exchange": exchange},
+        )
         return f"Error fetching corporate actions for {symbol}: {e!s}"
 
 
@@ -445,4 +607,5 @@ def supported() -> str:
 # ════════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":
+    logger.info("Starting Indian Stock Market MCP server")
     mcp.run()
