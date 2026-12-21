@@ -1,0 +1,6 @@
+fastmcp>=2.0.0
+mcp[cli]>=1.2.0
+yfinance==1.8.0
+aiosqlite
+aiohttp
+polars

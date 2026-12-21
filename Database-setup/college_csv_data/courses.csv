@@ -1,0 +1,126 @@
+course_id,course_name,department,duration_years,number_of_semesters,total_course_fee,intake_capacity,current_student_strength,status
+CRS1001,B.Tech Computer Science Engineering,Computer Science,4,8,480000,300,229,Active
+CRS1002,B.Tech Electronics & Communication,Electronics,4,8,460000,240,203,Active
+CRS1003,B.Tech Mechanical Engineering,Mechanical,4,8,440000,240,178,Active
+CRS1004,B.Tech Civil Engineering,Civil,4,8,430000,60,47,Active
+CRS1005,B.Tech Electrical Engineering,Electrical,4,8,450000,180,162,Active
+CRS1006,B.Tech Information Technology,Information Technology,4,8,470000,240,160,Active
+CRS1007,B.Tech Artificial Intelligence & Data Science,Computer Science,4,8,520000,180,149,Active
+CRS1008,B.Tech Cyber Security,Computer Science,4,8,500000,300,239,Active
+CRS1009,M.Tech Computer Science,Computer Science,2,4,320000,300,262,Active
+CRS1010,M.Tech VLSI Design,Electronics,2,4,340000,60,46,Active
+CRS1011,M.Tech Structural Engineering,Civil,2,4,300000,180,150,Active
+CRS1012,M.Tech Power Systems,Electrical,2,4,310000,120,85,Active
+CRS1013,B.Sc Computer Science,Computer Science,3,6,180000,300,198,Active
+CRS1014,B.Sc Information Technology,Information Technology,3,6,175000,180,164,Active
+CRS1015,B.Sc Mathematics,Mathematics,3,6,120000,120,102,Active
+CRS1016,B.Sc Physics,Physics,3,6,125000,180,172,Active
+CRS1017,B.Sc Chemistry,Chemistry,3,6,130000,240,234,Active
+CRS1018,B.Sc Biology,Biology,3,6,135000,180,152,Active
+CRS1019,B.Sc Biotechnology,Biology,3,6,210000,300,247,Active
+CRS1020,B.Sc Statistics,Mathematics,3,6,115000,180,145,Active
+CRS1021,M.Sc Computer Science,Computer Science,2,4,220000,180,157,Inactive
+CRS1022,M.Sc Mathematics,Mathematics,2,4,140000,300,225,Active
+CRS1023,M.Sc Physics,Physics,2,4,150000,60,50,Active
+CRS1024,M.Sc Chemistry,Chemistry,2,4,155000,300,252,Active
+CRS1025,M.Sc Data Science,Computer Science,2,4,280000,300,242,Active
+CRS1026,BCA - Bachelor of Computer Applications,Computer Science,3,6,210000,300,271,Active
+CRS1027,MCA - Master of Computer Applications,Computer Science,2,4,280000,120,79,Active
+CRS1028,B.Com General,Commerce,3,6,95000,60,42,Active
+CRS1029,B.Com Accounting & Finance,Commerce,3,6,110000,240,167,Active
+CRS1030,B.Com Banking & Insurance,Commerce,3,6,105000,240,195,Active
+CRS1031,M.Com General,Commerce,2,4,120000,240,225,Active
+CRS1032,M.Com Finance,Commerce,2,4,135000,60,52,Active
+CRS1033,BBA - Bachelor of Business Administration,Management,3,6,240000,300,227,Active
+CRS1034,BBA Business Analytics,Management,3,6,260000,300,232,Inactive
+CRS1035,MBA - Master of Business Administration,Management,2,4,520000,240,228,Active
+CRS1036,MBA Finance,Management,2,4,540000,180,157,Active
+CRS1037,MBA Marketing,Management,2,4,530000,180,153,Active
+CRS1038,MBA Human Resources,Management,2,4,510000,120,89,Active
+CRS1039,MBA Business Analytics,Management,2,4,580000,180,162,Active
+CRS1040,B.A English Literature,Arts,3,6,75000,240,181,Active
+CRS1041,B.A History,Arts,3,6,70000,180,134,Active
+CRS1042,B.A Political Science,Arts,3,6,72000,300,232,Inactive
+CRS1043,B.A Sociology,Arts,3,6,70000,180,173,Active
+CRS1044,B.A Psychology,Arts,3,6,95000,180,119,Inactive
+CRS1045,B.A Economics,Economics,3,6,85000,60,45,Active
+CRS1046,M.A English,Arts,2,4,90000,180,161,Active
+CRS1047,M.A History,Arts,2,4,85000,300,221,Active
+CRS1048,M.A Economics,Economics,2,4,95000,180,125,Active
+CRS1049,M.A Psychology,Arts,2,4,140000,300,218,Active
+CRS1050,MBBS - Bachelor of Medicine,Medicine,5,10,950000,300,217,Active
+CRS1051,BDS - Bachelor of Dental Surgery,Medicine,5,10,650000,60,47,Active
+CRS1052,BAMS - Ayurvedic Medicine,Medicine,5,10,380000,60,52,Active
+CRS1053,BHMS - Homeopathic Medicine,Medicine,5,10,320000,300,291,Active
+CRS1054,BPT - Physiotherapy,Medicine,4,8,280000,240,193,Active
+CRS1055,B.Sc Nursing,Medicine,4,8,320000,180,136,Active
+CRS1056,GNM Nursing,Medicine,3,6,180000,60,51,Active
+CRS1057,MD General Medicine,Medicine,3,6,1200000,60,57,Active
+CRS1058,MS General Surgery,Medicine,3,6,1150000,120,114,Active
+CRS1059,LLB - Bachelor of Law,Law,3,6,180000,240,218,Active
+CRS1060,BA LLB Integrated,Law,5,10,280000,180,169,Active
+CRS1061,BBA LLB Integrated,Law,5,10,300000,300,254,Active
+CRS1062,LLM - Master of Law,Law,1,2,220000,180,133,Inactive
+CRS1063,LLM Corporate Law,Law,1,2,240000,300,246,Active
+CRS1064,B.Pharm - Bachelor of Pharmacy,Pharmacy,4,8,380000,120,111,Active
+CRS1065,D.Pharm - Diploma in Pharmacy,Pharmacy,2,4,160000,120,110,Active
+CRS1066,M.Pharm Pharmaceutics,Pharmacy,2,4,320000,240,207,Active
+CRS1067,M.Pharm Pharmacology,Pharmacy,2,4,310000,60,53,Active
+CRS1068,B.Ed - Bachelor of Education,Arts,2,4,110000,300,261,Active
+CRS1069,M.Ed - Master of Education,Arts,2,4,130000,300,279,Active
+CRS1070,D.El.Ed - Diploma in Elementary Education,Arts,2,4,85000,240,196,Active
+CRS1071,B.Des Fashion Design,Arts,4,8,420000,60,42,Active
+CRS1072,B.Des Graphic Design,Arts,4,8,400000,180,172,Active
+CRS1073,B.Des Interior Design,Arts,4,8,390000,240,174,Active
+CRS1074,BHM - Hotel Management,Management,4,8,360000,180,134,Active
+CRS1075,BHMCT - Hotel Management & Catering,Management,4,8,350000,60,44,Active
+CRS1076,B.Sc Agriculture,Science,4,8,220000,120,80,Active
+CRS1077,B.Sc Horticulture,Science,4,8,210000,180,126,Active
+CRS1078,M.Sc Agriculture,Science,2,4,240000,180,158,Active
+CRS1079,B.Arch - Architecture,Civil,5,10,480000,180,138,Active
+CRS1080,M.Arch - Architecture,Civil,2,4,380000,120,96,Active
+CRS1081,Diploma in Mechanical Engineering,Mechanical,3,6,135000,300,231,Active
+CRS1082,Diploma in Civil Engineering,Civil,3,6,130000,240,215,Active
+CRS1083,Diploma in Electrical Engineering,Electrical,3,6,135000,120,108,Active
+CRS1084,Diploma in Computer Engineering,Computer Science,3,6,145000,300,281,Active
+CRS1085,B.Voc Software Development,Computer Science,3,6,165000,240,197,Active
+CRS1086,B.Voc Tourism & Hospitality,Management,3,6,150000,300,206,Active
+CRS1087,BMS - Bachelor of Management Studies,Management,3,6,230000,300,215,Active
+CRS1088,BMM - Mass Media,Arts,3,6,190000,120,90,Active
+CRS1089,BJMC - Journalism & Mass Communication,Arts,3,6,200000,60,52,Active
+CRS1090,B.Sc Animation & VFX,Arts,3,6,280000,240,163,Active
+CRS1091,B.Sc Forensic Science,Science,3,6,260000,60,47,Active
+CRS1092,B.Sc Microbiology,Biology,3,6,170000,240,200,Active
+CRS1093,B.Sc Environmental Science,Science,3,6,150000,180,159,Active
+CRS1094,M.Sc Microbiology,Biology,2,4,200000,60,53,Active
+CRS1095,M.Sc Environmental Science,Science,2,4,180000,60,47,Active
+CRS1096,B.Com Computer Applications,Commerce,3,6,125000,300,293,Active
+CRS1097,B.Com E-Commerce,Commerce,3,6,118000,60,58,Active
+CRS1098,BBA International Business,Management,3,6,270000,180,141,Active
+CRS1099,PGDM - Post Graduate Diploma in Management,Management,2,4,580000,240,185,Active
+CRS1100,Executive MBA,Management,1,2,650000,240,224,Active
+CRS1101,Ph.D Computer Science,Computer Science,3,6,250000,240,162,Inactive
+CRS1102,Ph.D Management,Management,3,6,230000,300,208,Active
+CRS1103,Ph.D Physics,Physics,3,6,180000,60,42,Active
+CRS1104,Ph.D Chemistry,Chemistry,3,6,180000,300,207,Inactive
+CRS1105,B.Tech Chemical Engineering,Chemistry,4,8,440000,60,53,Inactive
+CRS1106,B.Tech Biotechnology,Biology,4,8,480000,240,209,Active
+CRS1107,B.Tech Aerospace Engineering,Mechanical,4,8,620000,300,232,Active
+CRS1108,B.Tech Automobile Engineering,Mechanical,4,8,460000,240,183,Active
+CRS1109,M.Tech Artificial Intelligence,Computer Science,2,4,380000,60,39,Active
+CRS1110,M.Tech Data Science,Computer Science,2,4,370000,300,270,Active
+CRS1111,B.Sc Actuarial Science,Mathematics,3,6,190000,60,43,Active
+CRS1112,B.Sc Data Science,Computer Science,3,6,260000,300,198,Active
+CRS1113,M.Sc Actuarial Science,Mathematics,2,4,220000,60,43,Active
+CRS1114,B.A Journalism,Arts,3,6,170000,240,174,Active
+CRS1115,M.A Journalism & Mass Communication,Arts,2,4,190000,60,41,Inactive
+CRS1116,B.Lib - Library Science,Arts,1,2,65000,120,110,Active
+CRS1117,M.Lib - Library Science,Arts,1,2,80000,180,151,Active
+CRS1118,B.P.Ed - Physical Education,Arts,2,4,120000,180,131,Active
+CRS1119,M.P.Ed - Physical Education,Arts,2,4,140000,300,216,Active
+CRS1120,BFA - Fine Arts,Arts,4,8,210000,60,50,Active
+CRS1121,MFA - Fine Arts,Arts,2,4,230000,120,102,Active
+CRS1122,B.Sc Yoga,Science,3,6,90000,240,159,Active
+CRS1123,Certificate in Digital Marketing,Management,1,2,85000,240,218,Active
+CRS1124,Diploma in Digital Marketing,Management,1,2,120000,240,188,Active
+CRS1125,B.Tech Robotics & Automation,Mechanical,4,8,540000,120,107,Active
