@@ -174,7 +174,7 @@ def setup_logging(
         record_filter = _LoggerNameFilter()
 
         if console:
-            console_handler = logging.StreamHandler(sys.stdout)
+            console_handler = logging.StreamHandler(sys.stderr)
             console_handler.setLevel(numeric_level)
             console_handler.setFormatter(formatter)
             console_handler.addFilter(record_filter)
