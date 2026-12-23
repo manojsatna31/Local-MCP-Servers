@@ -1,573 +1,525 @@
-# Local MCP Servers
+# Local MCP Servers — Indian Market Intelligence & College Data
 
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![FastMCP](https://img.shields.io/badge/FastMCP-2.x-6E56CF)
+![MCP](https://img.shields.io/badge/MCP-1.x-1B1B1B)
+![License](https://img.shields.io/badge/License-MIT-green)
+![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
+---
 ![Local MCP Srver](/asserts/Local-MCP-Server.png)
 ---
 
-**Two independent, Python-based Model Context Protocol (MCP) servers for Indian market intelligence and college/university data exploration.**
+Two independent, Python-based **Model Context Protocol (MCP)** servers that expose
+real, useful capabilities to any MCP-compatible client (MCP Inspector, Claude
+Desktop, `mcphost`, Ollama via an MCP bridge, custom agents):
 
-Built with **FastMCP**, this project turns existing data sources into discoverable tools that an MCP-compatible client can call. It includes:
+| Server | What it does | Data source |
+| --- | --- | --- |
+| **`indian-stock`** | Live quotes, historical OHLCV, company profiles, key stats, news, corporate actions, and NSE/BSE market indices | Yahoo Finance via `yfinance` |
+| **`college-info`** | College & student discovery, fee summaries, database introspection, bounded read-only SQL over a local schema | Local SQLite (`college_university.db`) |
 
-- **`indian-stock`**: Indian stock quotes, historical prices, company information, business statistics, news, corporate actions, and market indices through Yahoo Finance (`yfinance`).
-- **`college-info`**: College and student discovery, fee summaries, database introspection, and bounded, read-only SQL queries against a local SQLite database.
-- **MCP Inspector integration**: a convenient way to start both servers, inspect their tool catalogs, execute calls, and review responses.
+**16 tools total** (7 market + 9 college) + **2 MCP resources**.
 
 ---
+> **MCP Inspector integration**: a convenient way to start both servers, inspect their tool catalogs, execute calls, and review responses.
+
 ![Local MCP Srver Test](/asserts/Local-MCP-Server-Test.png)
 
+---
 
+## Table of Contents
 
-> **Repository scope:** This repository contains the MCP servers, loader, configuration, and shared logging. It is **not** an LLM, chatbot, trading platform, or AI-agent runtime. An external MCP-compatible application may use the tools, but is not part of this repository.
-
-## Contents
-
-1. [Project goals](#1-project-goals)
-2. [Architecture and request lifecycle](#2-architecture-and-request-lifecycle)
-3. [Servers and exposed tools](#3-servers-and-exposed-tools)
+1. [What's in the box](#1-whats-in-the-box)
+2. [Architecture](#2-architecture)
+3. [Servers & Tools](#3-servers--tools)
 4. [Technology stack](#4-technology-stack)
 5. [Repository structure](#5-repository-structure)
-6. [Prerequisites and installation](#6-prerequisites-and-installation)
-7. [Preparing the college database](#7-preparing-the-college-database)
-8. [Configuring the MCP servers](#8-configuring-the-mcp-servers)
-9. [Testing with MCP Inspector](#9-testing-with-mcp-inspector)
-10. [Testing scenarios and expected behavior](#10-testing-scenarios-and-expected-behavior)
-11. [Connecting another MCP client](#11-connecting-another-mcp-client)
-12. [Configuration and logging](#12-configuration-and-logging)
-13. [Security, privacy, and data limitations](#13-security-privacy-and-data-limitations)
-14. [Troubleshooting](#14-troubleshooting)
-15. [Design decisions and extension points](#15-design-decisions-and-extension-points)
+6. [Quick start](#6-quick-start)
+7. [Configuration](#7-configuration)
+8. [Testing with MCP Inspector](#8-testing-with-mcp-inspector)
+9. [Programmatic usage (Python client)](#9-programmatic-usage-python-client)
+10. [Connecting with Ollama / mcphost](#10-connecting-with-ollama--mcphost)
+11. [Logging](#11-logging)
+12. [Security & data limitations](#12-security--data-limitations)
+13. [Troubleshooting](#13-troubleshooting)
+14. [Design decisions & roadmap](#14-design-decisions--roadmap)
 
 ---
 
-## 1. Project goals
+## 1. What's in the box
 
-The primary goal is to demonstrate a practical **tool-serving layer** that makes two very different information systems accessible through one standard protocol.
+- **Two FastMCP servers** running as separate `stdio` subprocesses, each with its
+  own tool catalog and its own data source.
+- **A working client layer** (`mcp_client.py` + `mcp_manager.py`) that spawns
+  both servers, discovers every tool, and dispatches calls by name.
+- **A runnable demo** (`registry_demo.py`) that exercises a stock tool and a
+  college tool end-to-end.
+- **A ready-to-use MCP catalog** (`mcp_servers/mcp.json`) for MCP Inspector and
+  any client that reads the standard `mcpServers` config format.
+- **Centralised logging** (`logging_setup.py`) that is *stdio-safe* — logs go to
+  **stderr** so they never corrupt the JSON-RPC channel.
+- **Read-only safeguards** on the college DB: `PRAGMA query_only = ON`,
+  SELECT-only validation, and a hard row cap.
 
-**What this project demonstrates**
+---
 
-- How to expose Python functions as MCP tools using FastMCP.
-- How one client can interact with multiple independently launched MCP servers.
-- How to combine a remote, network-dependent data provider (**Yahoo Finance**) with a local structured database (**SQLite**) without combining their implementations.
-- How to test server connectivity, discover tools, submit input arguments, and examine output using MCP Inspector.
-- How to keep the database-facing interface read-only and bound result sizes.
+## 2. Architecture
 
-**Typical use cases**
-
-| Use case | Example user request | Server/tool |
-| --- | --- | --- |
-| Stock lookup | Get the latest available RELIANCE quote on NSE | `indian-stock` / `get_stock_quote` |
-| Price history | Retrieve five days of TCS OHLCV data | `indian-stock` / `get_stock_history` |
-| Company research | Show a company profile and key statistics | `indian-stock` / `get_company_info`, `get_key_stats` |
-| Index tracking | Show the latest available NIFTY50 value | `indian-stock` / `get_index` |
-| College discovery | Find colleges in Mumbai | `college-info` / `list_colleges` |
-| Student record lookup | Retrieve an authorized student's profile | `college-info` / `student_profile` |
-| Fee analysis | List students with outstanding fees above a threshold | `college-info` / `fee_defaulters` |
-| Data exploration | Inspect tables or execute a bounded SELECT | `college-info` / `list_tables`, `describe_table`, `read_query` |
-
-> Stock information is the **latest available** information from the underlying provider, not guaranteed live-exchange data. College results depend on the contents of the locally loaded dataset.
-
-## 2. Architecture and request lifecycle
-
-### 2.1 Logical architecture
-
-```text
-                  MCP-compatible client
-             (MCP Inspector or another app)
-                            |
-                     MCP protocol
-                            |
-                  MCP server catalog
-                    mcp_servers/mcp.json
-                     /             \
-                    /               \
-        indian-stock                 college-info
-        FastMCP server               FastMCP server
-        Python process               Python process
-             |                            |
-          yfinance                 aiosqlite / SQLite
-             |                            |
-        Yahoo Finance            college_university.db
-         (network)                  (local disk)
+```
+                     MCP-compatible client
+                (Inspector · mcphost · custom app)
+                            │
+                     MCP  (JSON-RPC over stdio)
+                            │
+        ┌───────────────────┴───────────────────┐
+        │                                       │
+    indian-stock                             college-info
+    (FastMCP, stdio)                         (FastMCP, stdio)
+        │                                       │
+   yfinance                            aiosqlite  (query-only)
+        │                                       │
+   Yahoo Finance                     college_university.db
+     (network)                            (local disk)
 ```
 
-The **MCP client** is separate from the servers. The client launches/connects to server processes and communicates with them using MCP. Both configured servers run as separate Python processes over **stdio (Standard I/O)** when launched through the included configuration.
+- Each server is an **independent Python process**. Killing or restarting one
+  does not affect the other.
+- The client launches servers via `mcp_servers/mcp.json` (Inspector) or via
+  `StdioTransport` (programmatic client). In both cases the same **venv Python**
+  must be used — see [Quick start](#6-quick-start).
+- All log output is routed to **stderr**, keeping stdout 100% clean for MCP
+  framing. This is what makes stdio transport work reliably.
 
-### 2.2 What happens when a tool is called?
+### Request lifecycle
 
-1. The MCP client connects to a configured server.
-2. The server advertises the tools and resources it exposes.
-3. The caller chooses a tool and supplies its arguments.
-4. FastMCP validates/routes the request to the relevant Python implementation.
-5. The implementation obtains data from Yahoo Finance or the SQLite database.
-6. The implementation returns a result, or an error when the request cannot be fulfilled.
-7. The client shows the returned content. MCP Inspector can display both a readable result and a structured representation.
+1. Client spawns the server process (e.g. `python mcp_servers/college_mcp.py`).
+2. Server completes `initialize` handshake over stdout (pure JSON-RPC).
+3. Client calls `tools/list` → server returns its catalog.
+4. Client calls `tools/call` with a tool name and JSON arguments.
+5. Server validates, executes, and returns content + structured payload.
+6. Errors are returned as structured responses — the server does not crash.
 
-### 2.3 Implementation characteristics
+---
 
-- **Asynchronous interfaces:** Both servers expose asynchronous FastMCP tools.
-- **Stock calls:** Blocking `yfinance` operations run in worker threads so they do not block the server event loop.
-- **College calls:** SQLite access uses `aiosqlite`; selected responses use Pydantic models.
-- **Isolation:** Each server has its own tool catalog and data access pathway.
-- **Shared diagnostics:** Both servers use `logging_setup.py` for common logging.
+## 3. Servers & Tools
 
-## 3. Servers and exposed tools
-
-### 3.1 Indian Stock Market MCP Server
+### 3.1 `indian-stock`
 
 | Property | Value |
 | --- | --- |
-| MCP server ID | `indian-stock` |
 | Entry point | `mcp_servers/indian_stock_market_mcp.py` |
-| Provider | Yahoo Finance, accessed through `yfinance` |
-| Exchange handling | NSE by default; BSE supported |
-| Ticker mapping | `.NS` for NSE, `.BO` for BSE |
-| Requirement | Working internet connection |
+| Provider | Yahoo Finance (`yfinance`) |
+| Exchanges | NSE (`.NS`, default) · BSE (`.BO`) |
+| Timeout | 20 s per network call |
+| Concurrency | Blocking `yfinance` calls run in worker threads via `asyncio.to_thread` |
 | MCP resource | `stocks://supported` |
 
 **Tools (7)**
 
-| Tool | Description | Important arguments |
-| --- | --- | --- |
-| `get_stock_quote` | Latest available stock quote | `symbol` required; `exchange` optional (`NSE` default) |
-| `get_stock_history` | Historical open, high, low, close and volume (OHLCV) | `symbol` required; `period=1mo`, `interval=1d`, `limit=30` (max 200), `exchange=NSE` |
-| `get_stock_news` | Up to five recent headlines | `symbol` required; `exchange=NSE` |
-| `get_company_info` | Company profile, sector, industry, site, 52-week range, yield, summary | `symbol` required; `exchange=NSE` |
-| `get_key_stats` | Market cap, valuation, profitability, leverage, beta, yield, ranges, volume | `symbol` required; `exchange=NSE` |
-| `get_index` | Latest available index value and daily change | `index_name` required |
-| `get_corporate_actions` | Dividend, split, and capital-gains history | `symbol` required; `limit=10` (max 50); `exchange=NSE` |
+| Tool | Purpose | Required args | Optional args |
+| --- | --- | --- | --- |
+| `get_stock_quote` | Latest quote, day range, P/E, market cap | `symbol` | `exchange` |
+| `get_stock_history` | OHLCV table | `symbol` | `period`, `interval`, `limit`, `exchange` |
+| `get_stock_news` | Up to 5 recent headlines | `symbol` | `exchange` |
+| `get_company_info` | Sector, industry, site, 52-wk range, yield, summary | `symbol` | `exchange` |
+| `get_key_stats` | Market cap, P/E, P/B, EPS, ROE, ROA, margins, D/E, beta, yield | `symbol` | `exchange` |
+| `get_index` | Index value + daily change | `index_name` | — |
+| `get_corporate_actions` | Dividend / split / capital-gains history | `symbol` | `limit`, `exchange` |
 
-**Supported history periods:** `5d`, `1mo`, `3mo`, `6mo`, `1y`, `2y`, `5y`, `10y`, `ytd`, `max`.
+**History periods:** `5d` `1mo` `3mo` `6mo` `1y` `2y` `5y` `10y` `ytd` `max`
+**Intervals:** `1d` `5d` `1wk` `1mo`
 
-**Supported history intervals:** `1d`, `5d`, `1wk`, `1mo`.
+**Index aliases** (configurable, see §7):
 
-**Example index aliases:** `NIFTY50`, `BANKNIFTY`, `NIFTYMIDCAP50`, `NIFTYIT`, `NIFTYAUTO`, `NIFTYPHARMA`, `NIFTYFMCG`, `NIFTYMETAL`, `NIFTYENERGY`, `NIFTYFIN`, `NIFTY100`, `NIFTY500`, `INDIAVIX`.
-
-A raw Yahoo Finance index ticker such as `^NSEI` is also accepted. The implementation applies a **20-second timeout** to market-data calls. Missing symbols, provider throttling, market closure, and network issues can affect results.
-
-**Example tool arguments**
-
-```json
-{"symbol": "RELIANCE", "exchange": "NSE"}
+```
+NIFTY50 / NIFTY_50 / NIFTY · BANKNIFTY / BANK_NIFTY · NIFTYMIDCAP50 · NIFTYIT
+NIFTYAUTO · NIFTYPHARMA · NIFTYFMCG · NIFTYMETAL · NIFTYENERGY · NIFTYFIN
+NIFTY100 · NIFTY500 · INDIAVIX
 ```
 
-For `get_stock_history`:
+A raw Yahoo ticker (`^NSEI`, `^NSEBANK`, …) is also accepted.
+
+**Example calls**
 
 ```json
-{"symbol": "TCS", "period": "5d", "interval": "1d", "limit": 5}
+{ "symbol": "RELIANCE", "exchange": "NSE" }
 ```
-
-For `get_index`:
 
 ```json
-{"index_name": "NIFTY50"}
+{ "symbol": "TCS", "period": "5d", "interval": "1d", "limit": 5 }
 ```
 
-### 3.2 College & University MCP Server
+```json
+{ "index_name": "NIFTY50" }
+```
+
+---
+
+### 3.2 `college-info`
 
 | Property | Value |
 | --- | --- |
-| MCP server ID | `college-info` |
 | Entry point | `mcp_servers/college_mcp.py` |
-| Default data source | `college_main` |
-| Storage | Local SQLite database |
-| Default database path | `college_db/college_university.db` |
-| Database access | SQLite query-only mode |
+| Default source | `college_main` |
+| Storage | SQLite (query-only) |
+| Default DB | `college_db/college_university.db` |
+| Row cap | `COLLEGE_MAX_ROWS` (default `200`) |
 | MCP resource | `datasources://overview` |
 
 **Tools (9)**
 
-| Tool | Description | Important arguments |
-| --- | --- | --- |
-| `list_colleges` | Filter colleges | Optional `city`, `college_type`; `limit=20` |
-| `student_profile` | Student profile, academic and fee summary | `student_id` required |
-| `search_students` | Search students by name, college, course, status | Optional `name_like`, `college_id`, `course`; `status=Active`, `limit=20` |
-| `fee_defaulters` | Identify students meeting outstanding-fee threshold | `min_outstanding=20000`, `limit=20` |
-| `college_summary` | Counts and fee totals for one college | `college_id` required |
-| `list_tables` | List tables in a configured source | Optional `source` (`college_main` default) |
-| `describe_table` | Show column definitions/constraints | `table_name` required; optional `source` |
-| `read_query` | Execute a bounded read-only SQL SELECT query | `sql` required; `limit=50`; additionally capped by `COLLEGE_MAX_ROWS` (200 default) |
-| `list_sources` | Show configured database sources and access properties | No required arguments |
+| Tool | Purpose | Required | Optional |
+| --- | --- | --- | --- |
+| `list_colleges` | Filter by city / type | — | `city`, `college_type`, `limit`, `source` |
+| `student_profile` | Student + fee + academic summary | `student_id` | `source` |
+| `search_students` | Name / college / course / status | — | `name_like`, `college_id`, `course`, `status`, `limit`, `source` |
+| `fee_defaulters` | Outstanding fee ≥ threshold | — | `min_outstanding`, `limit`, `source` |
+| `college_summary` | Per-college totals | `college_id` | `source` |
+| `list_tables` | Available tables | — | `source` |
+| `describe_table` | Columns & constraints | `table_name` | `source` |
+| `read_query` | Bounded SELECT | `sql` | `limit`, `source` |
+| `list_sources` | Configured data sources | — | — |
 
-The database contains tables related to colleges, universities, courses, departments, students, faculty, staff, fees, exams, registrations, hall tickets, and results. Available records and relationships depend on the CSV dataset loaded into SQLite.
+**Safeguards**
 
-**Example inputs**
+- `PRAGMA query_only = ON` on every connection.
+- `validate_select_async()` rejects anything that does not start with `SELECT`,
+  and blocks `INSERT/UPDATE/DELETE/DROP/ALTER/CREATE/REPLACE/ATTACH/DETACH`.
+- Hard row cap (`limit` argument clipped to `min(limit, COLLEGE_MAX_ROWS)`).
 
-Find colleges in Mumbai:
-
-```json
-{"city": "Mumbai", "limit": 5}
-```
-
-Inspect a table:
+**Example calls**
 
 ```json
-{"table_name": "colleges"}
+{ "city": "Mumbai", "limit": 5 }
 ```
-
-Execute a read-only query:
 
 ```json
-{
-  "sql": "SELECT college_id, college_name, city FROM colleges LIMIT 5",
-  "limit": 5
-}
+{ "student_id": "STU20230001" }
 ```
 
-> `read_query` is intended for bounded data exploration, not a general SQL administration interface. It accepts SELECT statements only; the database is opened query-only and responses are row-limited. Read-only does **not** mean access-controlled: a connected authorized client may still see sensitive records.
+```json
+{ "sql": "SELECT college_id, college_name, city FROM colleges LIMIT 5", "limit": 5 }
+```
+
+---
 
 ## 4. Technology stack
 
-| Layer | Technology | Role |
+| Layer | Choice | Why |
 | --- | --- | --- |
-| Language | Python 3.10+ | Server implementation and database loader |
-| MCP framework | FastMCP | Tool/resource exposure and MCP interaction |
-| Market connector | `yfinance` | Yahoo Finance market information |
-| Database | SQLite | Local college/university store |
-| Async database access | `aiosqlite` | Non-blocking database operations |
-| Response modeling | Pydantic | Structured models for selected college responses |
-| Tester | MCP Inspector | Discover, connect, call tools, inspect results |
-| Runtime helper | Node.js / npm | Execute MCP Inspector via `npx` |
-| Connectivity | stdio | Client-launched local MCP server processes |
-| Diagnostics | Python logging | Shared server logs |
+| Language | Python 3.10+ | `asyncio`, `match`, modern type hints |
+| MCP framework | **FastMCP 2.x** | Terse tool/resource decorators, stdio transport, pydantic-friendly |
+| Market data | `yfinance` | Free NSE/BSE access without API keys |
+| Async DB | `aiosqlite` | Non-blocking SQLite on the event loop |
+| Validation | `pydantic` v2 | Field aliases, `mode="before"` validators |
+| Config | `python-dotenv` | Per-process env vars from `.env` |
+| Client | `fastmcp.Client` + `StdioTransport` | One transport per server, `sys.executable` for venv parity |
+| Testing | `@modelcontextprotocol/inspector` | Interactive tool explorer |
 
-Dependency versions are maintained in [`requirements.txt`](requirements.txt); consult that file rather than assuming fixed versions from this README.
+---
 
 ## 5. Repository structure
 
-```text
-.
+```
+Local-MCP-Severs/
 ├── mcp_servers/
-│   ├── college_mcp.py                 # College/SQLite MCP server
-│   ├── indian_stock_market_mcp.py     # Stock/Yahoo Finance MCP server
-│   └── mcp.json                       # MCP Inspector/client server catalog
+│   ├── indian_stock_market_mcp.py    # Stock MCP server (7 tools)
+│   ├── college_mcp.py                # College MCP server (9 tools)
+│   └── mcp.json                      # Catalog for Inspector & other clients
 ├── Database-setup/
-│   ├── college_csv_data/              # Input CSV datasets
-│   ├── load_and_query.py              # Database loader
-│   └── README.md                      # Dataset and loader documentation
+│   ├── college_csv_data/             # CSVs
+│   ├── load_and_query.py             # Loader
+│   └── README.md
 ├── college_db/
-│   └── college_university.db          # Generated SQLite database
-├── logging_setup.py                   # Shared logging configuration
-├── requirements.txt                   # Python dependencies
-└── README.md                          # Project documentation
+│   └── college_university.db         # Generated SQLite
+├── logging_setup.py                  # Shared logging (stderr-safe)
+├── mcp_client.py                     # StdioTransport wrapper
+├── mcp_manager.py                    # Tool registry + dispatcher
+├── registry_demo.py                  # End-to-end demo runner
+├── requirements.txt
+├── .env                              # Local env (do not commit)
+├── README.md                         # ← this file
+└── SETUP.md                          # Detailed setup guide
 ```
 
-The database file is generated by the loader; its availability depends on whether you have run the loading step.
+---
 
-## 6. Prerequisites and installation
+## 6. Quick start
 
-### 6.1 Requirements
-
-- Python **3.10 or later**.
-- `pip` and a Python virtual environment.
-- Node.js and npm to run MCP Inspector.
-- An internet connection for Yahoo Finance requests (and for retrieving Inspector with `npx` if not already installed).
-- A terminal opened at the **repository root**.
-
-### 6.2 Windows PowerShell
-
-```powershell
-py -3 -m venv .venv
+```bash
+# 1. Create + activate the venv
+python -m venv .venv
+# Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
+# macOS / Linux:
+# source .venv/bin/activate
+
+# 2. Install dependencies
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-```
 
-### 6.3 macOS or Linux
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-To verify which interpreter is active on Windows:
-
-```powershell
-(Get-Command python).Source
-```
-
-The output should point inside your project's `.venv` directory. On macOS/Linux, use `which python`.
-
-## 7. Preparing the college database
-
-The college server expects the SQLite database at:
-
-```text
-college_db/college_university.db
-```
-
-From the repository root, load the included CSV data:
-
-```bash
+# 3. Load the college database
 python Database-setup/load_and_query.py --load
+
+# 4. Run the end-to-end demo
+python .\registry_demo.py
+
+# 5. Or launch the MCP Inspector
+npx @modelcontextprotocol/inspector --catalog "D:\Tech-Work\AI-Tech\Local-MCP-Severs\mcp_servers\mcp.json"
 ```
 
-The loader reads files under `Database-setup/college_csv_data/` and creates or refreshes the SQLite database. Consult [`Database-setup/README.md`](Database-setup/README.md) for dataset/schema details and loader options.
+That is the whole onboarding flow. For a step-by-step walkthrough with
+verification checkpoints, see **[SETUP.md](SETUP.md)**.
 
-To use a different SQLite file, configure `COLLEGE_DB_PATH` **before** launching the MCP client:
+---
 
-**Windows PowerShell**
+## 7. Configuration
+
+All configuration is via environment variables (`.env` in the project root).
+
+| Variable | Default | Used by | Notes |
+| --- | --- | --- | --- |
+| `COLLEGE_DB_PATH` | `college_db/college_university.db` | college | Relative paths resolve against **process CWD**; `mcp.json` sets `cwd` explicitly |
+| `COLLEGE_MAX_ROWS` | `200` | college | Hard upper bound on `read_query` |
+| `INDEX_TICKERS` | built-in defaults | stock | **Single-line JSON object**; see below |
+| `LOG_LEVEL` | `INFO` | both | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `LOG_FILE` | `logs/mcp-servers.log` | both | Relative → resolved from **project root** |
+
+### `INDEX_TICKERS` format — read this carefully
+
+`INDEX_TICKERS` must be **one line of valid JSON**, wrapped in **single quotes**:
+
+```dotenv
+INDEX_TICKERS='{"NIFTY50":"^NSEI","NIFTY_50":"^NSEI","NIFTY":"^NSEI","BANKNIFTY":"^NSEBANK","BANK_NIFTY":"^NSEBANK","NIFTYMIDCAP50":"^NSEMDCP50","NIFTY_MIDCAP_50":"^NSEMDCP50","NIFTYIT":"^CNXIT","NIFTY_IT":"^CNXIT","NIFTYAUTO":"^CNXAUTO","NIFTY_AUTO":"^CNXAUTO","NIFTYPHARMA":"^CNXPHARMA","NIFTY_PHARMA":"^CNXPHARMA","NIFTYFMCG":"^CNXFMCG","NIFTY_FMCG":"^CNXFMCG","NIFTYMETAL":"^CNXMETAL","NIFTY_METAL":"^CNXMETAL","NIFTYENERGY":"^CNXENERGY","NIFTY_ENERGY":"^CNXENERGY","NIFTYFIN":"^CNXFIN","NIFTY_FIN":"^CNXFIN","NIFTY100":"^CNX100","NIFTY_100":"^CNX100","NIFTY500":"^CNX500","NIFTY_500":"^CNX500","INDIAVIX":"^INDIAVIX","INDIA_VIX":"^INDIAVIX"}'
+```
+
+Rules that must **all** hold:
+
+- **One line.** No line breaks inside the value.
+- **No spaces around `=`.** `INDEX_TICKERS=…` not `INDEX_TICKERS = …`.
+- **Single outer quotes.** They protect the inner double quotes from dotenv.
+- **Valid JSON inside.** No trailing comma, no Python `True/False/None`.
+- **UTF-8 without BOM.** Re-save from VS Code: *Save with Encoding → UTF-8*.
+
+If the env var is missing or the JSON is malformed, the server falls back to a
+small built-in default (`NIFTY50`, `NIFTY_50`, `NIFTY`). The fallback is
+intentional — it keeps `get_index` working on a fresh checkout with no `.env`.
+
+---
+
+## 8. Testing with MCP Inspector
+
+**Step 1** — activate `.venv` (Inspector inherits `PATH`, so the venv Python
+must be first):
 
 ```powershell
-$env:COLLEGE_DB_PATH = "D:\data\college_university.db"
+.\.venv\Scripts\Activate.ps1
 ```
 
-**macOS/Linux**
+**Step 2** — launch the Inspector with your catalog:
 
-```bash
-export COLLEGE_DB_PATH="/path/to/college_university.db"
+```powershell
+npx @modelcontextprotocol/inspector --catalog "D:\Tech-Work\AI-Tech\Local-MCP-Severs\mcp_servers\mcp.json"
 ```
 
-**Preflight check:** Ensure the configured database exists and is populated. If not, the college tools may fail even though the server process can launch.
+**Step 3** — in the UI:
 
-## 8. Configuring the MCP servers
+1. Both **`college-info`** and **`indian-stock`** should appear in *Servers*.
+2. Click each → status becomes *Connected*.
+3. Open *Tools* → you should see 9 college tools and 7 stock tools.
+4. Test:
+    - Stock: `get_company_info` with `{"symbol":"TCS"}`
+    - Stock: `get_index` with `{"index_name":"NIFTY50"}`
+    - College: `list_colleges` with `{"city":"Mumbai","limit":5}`
+    - College: `list_tables` with `{}`
 
-The repository includes [`mcp_servers/mcp.json`](mcp_servers/mcp.json), which identifies the server executables:
+**Step 4** — press `Ctrl+C` in the Inspector terminal to shut down both servers.
+
+The same catalog is also usable directly:
+
+```powershell
+npx @modelcontextprotocol/inspector python mcp_servers\college_mcp.py
+```
+
+...but the `--catalog` form is preferred because it exercises the exact JSON
+shape that other MCP clients (including `mcphost` / Ollama) consume.
+
+---
+
+## 9. Programmatic usage (Python client)
+
+`mcp_client.py` + `mcp_manager.py` give you a tiny registry API:
+
+```python
+import asyncio
+from mcp_manager import create_tool_registry, close_servers, run_tool
+
+async def main():
+    servers = [
+        "mcp_servers/indian_stock_market_mcp.py",
+        "mcp_servers/college_mcp.py",
+    ]
+    clients, registry = await create_tool_registry(servers)
+    try:
+        print("\n".join(sorted(registry)))                # all tool names
+        print(await run_tool(registry, "get_company_info", {"symbol": "TCS"}))
+        print(await run_tool(registry, "list_colleges", {"city": "Mumbai", "limit": 5}))
+    finally:
+        await close_servers(clients)
+
+asyncio.run(main())
+```
+
+Key design point: `mcp_client.connect()` uses
+
+```python
+StdioTransport(command=sys.executable, args=[str(server)])
+```
+
+— `sys.executable`, not `"python"`. That guarantees the subprocess uses the
+**same interpreter (same venv)** as the client, so dependencies like `yfinance`
+and `aiosqlite` are always importable. Never hardcode `"python"` there.
+
+Running `python .\registry_demo.py` from the project root executes this exact
+flow and prints results for `get_company_info` and `fee_defaulters`.
+
+---
+
+## 10. Connecting with Ollama / mcphost
+
+`mcp_servers/mcp.json` follows the standard `mcpServers` shape that
+`mcphost`, Inspector, and most MCP bridges expect. A working example:
 
 ```json
 {
   "mcpServers": {
     "college-info": {
       "command": "python",
-      "args": ["mcp_servers/college_mcp.py"]
+      "args": ["mcp_servers\\college_mcp.py"],
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs"
     },
     "indian-stock": {
       "command": "python",
-      "args": ["mcp_servers/indian_stock_market_mcp.py"]
+      "args": ["mcp_servers\\indian_stock_market_mcp.py"],
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs"
     }
   }
 }
 ```
 
-**Important details**
+---
 
-1. These are **two distinct server processes**, not two modules loaded into a single service.
-2. The relative paths assume the MCP client starts from the **repository root**.
-3. The `python` command resolves from the environment inherited by the MCP client. Activate `.venv` first.
-4. Each server communicates using **stdio** in the local client setup.
-5. If another client starts from a different directory, configure its working directory or use appropriate absolute paths for the command/script.
+## 11. Logging
 
-You can launch a server script manually from the repository root, one at a time:
+`logging_setup.py` centralises logging for both servers **and** the client.
 
-```bash
-python mcp_servers/college_mcp.py
-```
+- **Console handler → `sys.stderr`** (critical: stdout is the MCP wire).
+- **Rotating file handler → `logs/mcp-servers.log`** (10 MB × 5 backups).
+- Loggers from `uvicorn`, `httpx`, `httpcore`, `openai` are rewritten to
+  propagate to the same handlers so third-party noise has a consistent format.
+- Config is idempotent: calling `setup_logging()` twice does not duplicate
+  handlers.
 
-or:
+Every tool logs at least:
 
-```bash
-python mcp_servers/indian_stock_market_mcp.py
-```
+- `DEBUG` on entry (arguments, source)
+- `INFO` on completion (row count, found/not-found, timing hints)
+- `WARNING` on expected failures (timeout, unknown index)
+- `ERROR` + stack on unexpected failures — the tool returns a normal error
+  string; it does **not** crash the server
 
-Manual execution starts an MCP server process; it is **not** the same as an interactive CLI test. Use MCP Inspector or another MCP client to send MCP tool calls.
-
-## 9. Testing with MCP Inspector
-
-MCP Inspector provides a UI to connect to servers, browse tools, enter arguments, and view results. The steps below correspond to the two server cards and tool/result screens shown in the project screenshots.
-
-### Step 1: Activate the environment
-
-Open the terminal at the repository root and activate `.venv`. Confirm dependencies are installed and the college database has been loaded.
-
-### Step 2: Launch Inspector with the catalog
-
-```bash
-npx @modelcontextprotocol/inspector --catalog mcp_servers/mcp.json
-```
-
-Keep this terminal running. Open the local Inspector URL printed in the terminal.
-
-### Step 3: Locate both server entries
-
-In the **Servers** view, locate:
-
-| Displayed server | Transport | Launch command |
-| --- | --- | --- |
-| `college-info` | STDIO | `python mcp_servers/college_mcp.py` |
-| `indian-stock` | STDIO | `python mcp_servers/indian_stock_market_mcp.py` |
-
-A **Disconnected** label means that entry is not currently connected; it does not, by itself, indicate a broken implementation. Select/connect the relevant server using the Inspector UI.
-
-### Step 4: Verify connections
-
-Open one server and connect. Look for a **Connected** status. Repeat for the other server as needed. If connection fails, check the terminal output, interpreter path, dependencies, working directory, and database path.
-
-### Step 5: Test the stock server
-
-1. Select `indian-stock`.
-2. Open the **Tools** tab.
-3. Confirm the stock tool catalog is visible (seven tools in this implementation).
-4. Choose `get_company_info`.
-5. Enter the required `symbol`, for example `TCS` (optionally choose `exchange=NSE`).
-6. Execute the tool and examine the **Results** and **Structured Output** sections.
-
-Other good first calls:
-
-| Tool | Arguments |
-| --- | --- |
-| `get_stock_quote` | `{"symbol":"RELIANCE","exchange":"NSE"}` |
-| `get_index` | `{"index_name":"NIFTY50"}` |
-| `get_stock_history` | `{"symbol":"TCS","period":"5d","interval":"1d","limit":5}` |
-
-Successful data responses confirm that the connection, tool routing, outbound internet access, and provider retrieval are working. Exact quotes, dates, metrics, and headlines change over time.
-
-### Step 6: Test the college server
-
-1. Select `college-info`.
-2. Open **Tools** and confirm the college tool catalog is visible (nine tools in this implementation).
-3. Select `list_colleges`.
-4. Supply an optional filter such as `city=Mumbai` and `limit=5`.
-5. Run the tool and inspect the returned records in **Results** and **Structured Output**.
-
-Other useful first calls:
-
-| Tool | Arguments |
-| --- | --- |
-| `list_tables` | No arguments |
-| `describe_table` | `{"table_name":"colleges"}` |
-| `read_query` | `{"sql":"SELECT college_id, college_name, city FROM colleges LIMIT 5","limit":5}` |
-
-Returned college names and fields depend on your local dataset. Screenshots document an example session, not an invariant test fixture.
-
-### Step 7: Inspect additional surfaces
-
-Where supported by the Inspector interface, review **Resources**, **Logs**, and **Protocol** views to understand what the server advertises and how tool calls are exchanged.
-
-### Step 8: Shut down
-
-Press **Ctrl+C** in the terminal that launched Inspector to stop it and its child server processes.
-
-## 10. Testing scenarios and expected behavior
-
-| Scenario | Action | Expected observation |
-| --- | --- | --- |
-| Basic server discovery | Open Inspector catalog | Both configured server entries are visible |
-| Stock connectivity | Connect `indian-stock` | Status changes to Connected when startup succeeds |
-| College connectivity | Connect `college-info` | Status changes to Connected when startup succeeds |
-| Tool discovery | Open Tools on stock server | Seven stock tools are listed |
-| Tool discovery | Open Tools on college server | Nine college tools are listed |
-| Market info | Run `get_company_info` for `TCS` | Available company details or clear provider error |
-| Market history | Run `get_stock_history` with bounded `limit` | Available OHLCV records within requested bounds |
-| College lookup | Run `list_colleges` with `city=Mumbai` | Matching records or an empty result set |
-| Database inspection | Run `list_tables` | Available configured tables |
-| Read-only query | Run a valid bounded `SELECT` | Query result within configured row limits |
-| Unsupported request | Use invalid inputs or a missing symbol | Tool returns validation/provider error rather than fabricated data |
-
-**What counts as a successful test?** A successful connection alone verifies startup and MCP communication. A successful *tool invocation* additionally verifies argument handling and the relevant data-source path. Test both layers.
-
-## 11. Connecting another MCP client
-
-You can use the same `mcp.json` configuration with an MCP-compatible application that supports server-launch configuration in this format. The exact configuration location and UI differ by client.
-
-Recommended integration sequence:
-
-1. Ensure your client supports **stdio MCP servers**.
-2. Supply the server configuration or equivalent command/argument entries.
-3. Ensure the client runs from the repository root or resolves absolute script paths.
-4. Ensure it uses the project virtual environment and inherits required environment variables.
-5. Connect and confirm both servers advertise their tools.
-6. Give the client access only to the specific tools/data needed for its use case.
-
-This repository does not include prompt orchestration, LLM inference, task planning, or an agent execution loop. Those responsibilities belong to the consuming application.
-
-## 12. Configuration and logging
-
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `COLLEGE_DB_PATH` | `college_db/college_university.db` | Database path for `college-info` |
-| `COLLEGE_MAX_ROWS` | `200` | Upper row cap for `read_query` |
-| `LOG_LEVEL` | `INFO` | Minimum log severity |
-| `LOG_FILE` | `logs/mcp-servers.log` | Shared log destination |
-
-Relative log paths resolve from the repository root. `logging_setup.py` creates the log directory/file as needed.
-
-To change logging for a PowerShell session:
+Change verbosity at runtime:
 
 ```powershell
 $env:LOG_LEVEL = "DEBUG"
-$env:LOG_FILE = "logs/mcp-servers.log"
+python .\registry_demo.py
 ```
 
-Set environment variables **before** starting the Inspector/client so server processes inherit the settings. Treat logs as potentially sensitive when queries, arguments, or provider errors reveal data.
-
-## 13. Security, privacy, and data limitations
-
-### 13.1 College records and read-only safeguards
-
-- The SQLite connection operates in **query-only mode**.
-- `read_query` accepts **SELECT** statements only.
-- Results are bounded by the request limit and `COLLEGE_MAX_ROWS` (default `200`).
-- These controls reduce mutation risk and oversized responses, but **do not replace authentication, authorization, or row-level access policies**.
-- College data may include student and staff contacts, fee balances, and academic records. Keep the database on a trusted machine and connect only trusted, authorized clients.
-
-### 13.2 External financial data
-
-- The stock server transmits ticker/index requests to Yahoo Finance through `yfinance`.
-- Data can be **delayed, incomplete, unavailable, or provider-dependent**.
-- Internet outages, inaccurate ticker mappings, throttling, and out-of-market hours may affect responses.
-- Results are intended for exploration and research, **not investment advice**.
-
-### 13.3 Local deployment boundary
-
-The included configuration launches local server processes and does not establish a remotely secured production service. Do not expose either process, Inspector, database, or server tools to untrusted users without an appropriate security review and controls.
-
-### 13.4 Avoid assuming LLM safety features
-
-Because the repository serves tools rather than implementing a model or agent, it does not automatically supply conversational guardrails, user-level permissions, data redaction, answer verification, or business-policy enforcement. Those need to be designed into the client/deployment as appropriate.
-
-## 14. Troubleshooting
-
-| Symptom | Likely issue | What to check |
-| --- | --- | --- |
-| `ModuleNotFoundError: logging_setup` | Incorrect working directory/import path | Start from repository root; activate `.venv` |
-| Python dependency import failure | Wrong interpreter or missing package | Check `python` location; reinstall `requirements.txt` |
-| Inspector server stays disconnected | Startup failure or config mismatch | Check Inspector/terminal output, `mcp.json`, and paths |
-| College tools cannot open DB | Missing database or incorrect `COLLEGE_DB_PATH` | Run loader; verify path and file permissions |
-| College query fails | Schema mismatch, invalid SQL or input | Inspect `list_tables`, `describe_table`; use valid SELECT |
-| Stock tool returns no records | Invalid/unsupported ticker, disconnected internet or provider gap | Verify ticker, NSE/BSE mapping and connectivity |
-| Stock data request times out | Slow/unavailable provider | Retry later; note per-call 20-second timeout |
-| Inspector finds wrong Python | Client inherited a different PATH | Activate `.venv` **before** launching Inspector |
-| Tool list missing | Server was not fully connected or wrong entry selected | Confirm Connected status and selected server |
-| Logs are not where expected | Relative `LOG_FILE` resolved from root | Inspect server environment and `logs/mcp-servers.log` |
-
-**Suggested debugging order:** (1) verify virtual environment → (2) verify repo root → (3) verify server configuration → (4) connect in Inspector → (5) list tools → (6) test a simple tool → (7) inspect logs and underlying data source.
-
-## 15. Design decisions and extension points
-
-### Current decisions
-
-| Decision | Rationale |
-| --- | --- |
-| One process per server | Keeps finance and college capabilities independent |
-| MCP as the integration surface | A compatible client can discover/invoke tools via a standard protocol |
-| FastMCP | Reduces boilerplate for tool/resource definitions |
-| Yahoo Finance through `yfinance` | Enables practical market-data exploration without building a feed provider |
-| CSV → SQLite for college data | Gives a reproducible local relational dataset for testing |
-| Query-only + SELECT + row cap | Adds basic protections to exploratory SQL access |
-| MCP Inspector | Provides a repeatable manual testing workflow |
-
-### Possible future enhancements (not implemented here)
-
-- Automated integration tests for expected tool schemas and output validation.
-- Mocked market-data fixtures for deterministic tests independent of Yahoo Finance.
-- Stronger access control and data minimization for college records.
-- Structured request tracing and metrics alongside existing logging.
-- Containerized local deployment and environment-specific launch configuration.
-- A separate MCP-compatible AI agent or chatbot that uses both server catalogs.
+> **Why stderr matters.** In stdio transport, a single stray byte on stdout
+> that is not a JSON-RPC message causes the client to fail with
+> `Invalid JSON: trailing characters`. That is exactly what happens if a
+> `StreamHandler(sys.stdout)` is installed. This is why `logging_setup.py`'s
+> console handler targets `sys.stderr` — do not change it back.
 
 ---
 
-## Quick-start checklist
+## 12. Security & data limitations
 
-- [ ] Install **Python 3.10+**, Node.js, and npm.
-- [ ] Create and activate `.venv`.
-- [ ] Install dependencies using `requirements.txt`.
-- [ ] Load the college CSV dataset into SQLite.
-- [ ] Review `mcp_servers/mcp.json`.
-- [ ] Launch Inspector using `--catalog mcp_servers/mcp.json`.
-- [ ] Connect `indian-stock` and test `get_company_info` or `get_stock_quote`.
-- [ ] Connect `college-info` and test `list_colleges` or `list_tables`.
-- [ ] Inspect results and logs; stop Inspector when finished.
+### College data
 
-**Project summary:** Two local MCP servers, **16 tools total** (7 market + 9 college), two MCP resources, a CSV-backed college database loader, and an Inspector-based path for discovery and interactive testing.
+- Query-only SQLite connection (`PRAGMA query_only = ON`).
+- `SELECT`-only statement validation.
+- Hard row cap via `COLLEGE_MAX_ROWS`.
+- **These are guardrails, not access control.** Any client authorised to talk
+  to the server can read any row returned by a valid `SELECT`. Keep
+  `college_university.db` on a trusted machine and connect only trusted
+  clients.
+- Data may contain student PII (names, contacts, fees, results) — treat
+  `logs/mcp-servers.log` as potentially sensitive too.
+
+### Stock data
+
+- Yahoo Finance is **not** a real-time exchange feed. Quotes can lag, market
+  cap can be stale, some tickers are wrong. Do not treat output as investment
+  advice.
+- Every network call has a **20 s timeout** — the server returns an error
+  string rather than hanging.
+
+### Deployment boundary
+
+- Both servers are local `stdio` subprocesses. Nothing listens on a TCP port.
+- Do not expose either server (or MCP Inspector) to untrusted users without a
+  security review.
+
+---
+
+## 13. Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `ModuleNotFoundError: logging_setup` | `sys.path` does not include project root | The `_SCRIPT.parent.parent` + `sys.path.insert` block must run **before** any project-local import |
+| `Invalid JSON: trailing characters ... input_value='2026-... INFO ...'` | A logger writes to **stdout** | Ensure `logging_setup.py` console handler uses `sys.stderr` |
+| `NameError: name 'json' is not defined` | Missing `import json` in stock server | Add to top imports |
+| `json.JSONDecodeError: ... INDEX_TICKERS` | Value in `.env` is not valid JSON | One line, single outer quotes, no trailing comma, UTF-8 no BOM |
+| `INDEX_TICKERS` not picked up (fallback used) | Wrong `.env` or stale venv | Log `dotenv file = ...` once; ensure `load_dotenv(PROJECT_ROOT / ".env")` runs before `os.getenv` |
+| College tools: *"unable to connect to database"* | `COLLEGE_DB_PATH` relative + wrong CWD | Keep `"cwd"` in `mcp.json` pointed at repo root, or set `COLLEGE_DB_PATH` absolute |
+| Inspector shows `Disconnected` | Client inherited a system `python` | Activate `.venv` **before** launching Inspector |
+| `Tool X is not registered` | Server failed to start; tool list is empty | Run the server manually (`python mcp_servers/college_mcp.py`) — the real traceback appears on stderr, where Inspector hides it |
+| `Fee defaulters returns []` | `min_outstanding` too high or status filter excludes all rows | Try `min_outstanding=0`; `student_fees.payment_status IN ('Partial','Pending')` is hardcoded |
+| `get_stock_quote` returns "Could not retrieve data" | Bad ticker, market closed, or Yahoo throttled | Verify symbol + exchange; retry later; use `get_stock_history` to confirm the ticker exists |
+
+**Fastest debugging move:** when a server "connects but tools fail", run it
+directly to see the real exception:
+
+```powershell
+python .\mcp_servers\college_mcp.py
+```
+
+You will get the full traceback on stderr. The MCP client does not surface
+stderr by default — which hides import errors and early crashes.
+
+---
+
+## 14. Design decisions & roadmap
+
+### Decisions
+
+- **One process per server.** Isolation between network and local data, and no
+  cross-contamination of tool names.
+- **stdout is sacred.** Only JSON-RPC frames are written there; everything else
+  goes to stderr.
+- **Pydantic on the college side.** Structured, typed responses for records;
+  the stock side returns Markdown for readability. Mixed, but each is
+  appropriate to its consumer.
+- **`sys.executable` in the client.** Guarantees venv parity without extra
+  configuration.
+- **Env vars are strings.** Structured config (`INDEX_TICKERS`) is JSON-encoded
+  in `.env` and parsed in code — not a Python literal, not a YAML block.
+
+
+---
+
+## License
+
+MIT.

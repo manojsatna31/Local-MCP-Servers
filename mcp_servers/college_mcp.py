@@ -9,25 +9,24 @@ import re
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
-from fastmcp import FastMCP
+# ── Project root discovery: must run BEFORE any project-local import ──
+_SCRIPT      = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT.parent.parent          # .../Local-MCP-Severs
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-
+# Now project-local imports are safe
 from logging_setup import get_logger
 
-load_dotenv()
+# Third-party imports (order does not matter from here on)
+from dotenv import load_dotenv
+from fastmcp import FastMCP
 
 mcp = FastMCP("College Info Server")
 
 logger = get_logger("college_mcp")
 
-BASE = Path(__file__).resolve().parent
-DB_PATH = Path(
-    os.getenv("COLLEGE_DB_PATH", BASE.parent / "college_db" / "college_university.db")
-)
+DB_PATH = os.getenv("COLLEGE_DB_PATH", "college_db/college_university.db")
 
 
 MAX_ROWS = int(os.getenv("COLLEGE_MAX_ROWS", "200"))
@@ -468,7 +467,7 @@ async def search_students(
 
 @mcp.tool()
 async def fee_defaulters(
-    min_outstanding: int = 20000, limit: int = 20, source: str = "college_main"
+    min_outstanding: int = 200, limit: int = 20, source: str = "college_main"
 ) -> list[FeeDefaulterResponse]:
     """List students whose outstanding fees meet a minimum threshold (async)."""
     logger.debug(

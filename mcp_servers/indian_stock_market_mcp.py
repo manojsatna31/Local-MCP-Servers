@@ -4,56 +4,89 @@ Async FastMCP server wrapping blocking yfinance calls via asyncio.to_thread.
 """
 
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
 
 import pandas as pd
 import yfinance as yf
+
+
+# ── Project root discovery: must run BEFORE any project-local import ──
+_SCRIPT      = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT.parent.parent          # .../Local-MCP-Severs
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+# Now project-local imports are safe
+from logging_setup import get_logger
+
+# Third-party imports (order does not matter from here on)
 from dotenv import load_dotenv
 from fastmcp import FastMCP
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-
-from logging_setup import get_logger
-
 load_dotenv()
-
-mcp = FastMCP("Indian Stock Market Server")
 
 logger = get_logger("stock_market_mcp")
 
-INDEX_TICKERS = {
-    "NIFTY50": "^NSEI",
-    "NIFTY_50": "^NSEI",
-    "NIFTY": "^NSEI",
-    "BANKNIFTY": "^NSEBANK",
-    "BANK_NIFTY": "^NSEBANK",
-    "NIFTYMIDCAP50": "^NSEMDCP50",
-    "NIFTY_MIDCAP_50": "^NSEMDCP50",
-    "NIFTYIT": "^CNXIT",
-    "NIFTY_IT": "^CNXIT",
-    "NIFTYAUTO": "^CNXAUTO",
-    "NIFTY_AUTO": "^CNXAUTO",
-    "NIFTYPHARMA": "^CNXPHARMA",
-    "NIFTY_PHARMA": "^CNXPHARMA",
-    "NIFTYFMCG": "^CNXFMCG",
-    "NIFTY_FMCG": "^CNXFMCG",
-    "NIFTYMETAL": "^CNXMETAL",
-    "NIFTY_METAL": "^CNXMETAL",
-    "NIFTYENERGY": "^CNXENERGY",
-    "NIFTY_ENERGY": "^CNXENERGY",
-    "NIFTYFIN": "^CNXFIN",
-    "NIFTY_FIN": "^CNXFIN",
-    "NIFTY100": "^CNX100",
-    "NIFTY_100": "^CNX100",
-    "NIFTY500": "^CNX500",
-    "NIFTY_500": "^CNX500",
-    "INDIAVIX": "^INDIAVIX",
-    "INDIA_VIX": "^INDIAVIX",
-}
+from dotenv import find_dotenv, dotenv_values
+
+logger.info("dotenv file = %r", find_dotenv())
+logger.info("dotenv INDEX_TICKERS = %r", dotenv_values().get("INDEX_TICKERS"))
+logger.info("os.environ INDEX_TICKERS = %r", os.environ.get("INDEX_TICKERS"))
+
+mcp = FastMCP("Indian Stock Market Server")
+
+
+
+_raw = os.getenv("INDEX_TICKERS")
+if _raw:
+    _raw = _raw.strip().strip("'\"")
+    try:
+        INDEX_TICKERS = json.loads(_raw)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(
+            f"INDEX_TICKERS in .env is not valid JSON: {e}"
+        ) from e
+else:
+    INDEX_TICKERS = {
+            "NIFTY50": "^NSEI",
+            "NIFTY_50": "^NSEI",
+            "NIFTY": "^NSEI",
+    }
+
+logger.info(f"INDEX_TICKERS:{INDEX_TICKERS}")
+
+# INDEX_TICKERS = {
+#     "NIFTY50": "^NSEI",
+#     "NIFTY_50": "^NSEI",
+#     "NIFTY": "^NSEI",
+#     "BANKNIFTY": "^NSEBANK",
+#     "BANK_NIFTY": "^NSEBANK",
+#     "NIFTYMIDCAP50": "^NSEMDCP50",
+#     "NIFTY_MIDCAP_50": "^NSEMDCP50",
+#     "NIFTYIT": "^CNXIT",
+#     "NIFTY_IT": "^CNXIT",
+#     "NIFTYAUTO": "^CNXAUTO",
+#     "NIFTY_AUTO": "^CNXAUTO",
+#     "NIFTYPHARMA": "^CNXPHARMA",
+#     "NIFTY_PHARMA": "^CNXPHARMA",
+#     "NIFTYFMCG": "^CNXFMCG",
+#     "NIFTY_FMCG": "^CNXFMCG",
+#     "NIFTYMETAL": "^CNXMETAL",
+#     "NIFTY_METAL": "^CNXMETAL",
+#     "NIFTYENERGY": "^CNXENERGY",
+#     "NIFTY_ENERGY": "^CNXENERGY",
+#     "NIFTYFIN": "^CNXFIN",
+#     "NIFTY_FIN": "^CNXFIN",
+#     "NIFTY100": "^CNX100",
+#     "NIFTY_100": "^CNX100",
+#     "NIFTY500": "^CNX500",
+#     "NIFTY_500": "^CNX500",
+#     "INDIAVIX": "^INDIAVIX",
+#     "INDIA_VIX": "^INDIAVIX",
+# }
 
 
 # ════════════════════════════════════════════════════════════════
