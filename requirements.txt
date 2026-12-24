@@ -4,3 +4,4 @@ yfinance
 aiosqlite
 aiohttp
 polars
+mcp

@@ -1,8 +1,15 @@
 """
 Indian Stock Market MCP Server
-Async FastMCP server wrapping blocking yfinance calls via asyncio.to_thread.
-"""
 
+Async FastMCP server wrapping blocking yfinance calls via asyncio.to_thread.
+
+Every tool returns a `ToolResult` with:
+  - `content`: human-readable markdown
+  - `structured_content`: typed JSON matching a Pydantic model
+
+Resources and prompts are unchanged from the previous version.
+"""
+import math
 import asyncio
 import json
 import os
@@ -14,29 +21,42 @@ import yfinance as yf
 
 # ── Project root discovery: must run BEFORE any project-local import ──
 _SCRIPT = Path(__file__).resolve()
-_PROJECT_ROOT = _SCRIPT.parent.parent  # .../Local-MCP-Severs
+_PROJECT_ROOT = _SCRIPT.parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-# Now project-local imports are safe
-# Third-party imports (order does not matter from here on)
 from dotenv import load_dotenv
 from fastmcp import FastMCP
+from fastmcp.tools import ToolResult
+from mcp.types import TextContent
 
 from logging_setup import get_logger
+from model.stock_models import (
+    CompanyInfo,
+    CorporateActionRow,
+    CorporateActions,
+    IndexQuote,
+    KeyStats,
+    StockHistory,
+    StockHistoryRow,
+    StockNews,
+    StockNewsItem,
+    StockQuote,
+    render_company_info,
+    render_corporate_actions,
+    render_history,
+    render_index,
+    render_key_stats,
+    render_news,
+    render_quote,
+)
 
-load_dotenv()
+load_dotenv(_PROJECT_ROOT / ".env")
 
 logger = get_logger("stock_market_mcp")
-
-from dotenv import dotenv_values, find_dotenv
-
-logger.info("dotenv file = %r", find_dotenv())
-logger.info("dotenv INDEX_TICKERS = %r", dotenv_values().get("INDEX_TICKERS"))
-logger.info("os.environ INDEX_TICKERS = %r", os.environ.get("INDEX_TICKERS"))
-
 mcp = FastMCP("Indian Stock Market Server")
 
+# ── INDEX_TICKERS from .env (one-line JSON, single-quoted) ──
 _raw = os.getenv("INDEX_TICKERS")
 if _raw:
     _raw = _raw.strip().strip("'\"")
@@ -51,33 +71,43 @@ else:
         "NIFTY": "^NSEI",
     }
 
-logger.info(f"INDEX_TICKERS:{INDEX_TICKERS}")
+logger.info("INDEX_TICKERS loaded: %d entries", len(INDEX_TICKERS))
+
 
 # ════════════════════════════════════════════════════════════════
 # Helpers
 # ════════════════════════════════════════════════════════════════
 
+def _finite(v):
+    """Return a finite float, or None if v is None, NaN, Inf, or non-numeric.
 
-def format_inr(value) -> str:
-    """Format a number as Indian Rupees."""
-    if value is None:
-        return "N/A"
+    yfinance regularly returns NaN when the market is closed, when a
+    ticker is stale, or when Yahoo rate-limits you. NaN cannot be
+    serialised to JSON, so we convert it to None here — the Pydantic
+    models' Optional numeric fields accept None, and the renderers show
+    it as "N/A".
+    """
+    if v is None:
+        return None
     try:
-        return f"₹{float(value):,.2f}"
+        f = float(v)
     except (TypeError, ValueError):
-        return "N/A"
+        return None
+    return f if math.isfinite(f) else None
 
 
-def _fmt_pct(value) -> str:
-    """Format a value as a percent string. Accepts fraction (0.15) or percent (15)."""
-    if value is None:
-        return "N/A"
-    try:
-        v = float(value)
-        return f"{v * 100:.2f}%" if v < 1 else f"{v:.2f}%"
-    except (TypeError, ValueError):
-        return "N/A"
+def _require(*fields_with_names):
+    """Return the name of the first field that is None, or None if all are valid.
 
+    Usage:
+        bad = _require(("price", price), ("prev_close", prev_close), ...)
+        if bad:
+            return _error_result(f"**Missing {bad[1]} for {symbol}.** ...")
+    """
+    for name, val in fields_with_names:
+        if val is None:
+            return name
+    return None
 
 def get_ticker(symbol: str, exchange: str = "NSE") -> str:
     """Convert symbol + exchange to a yfinance ticker."""
@@ -90,13 +120,7 @@ def get_ticker(symbol: str, exchange: str = "NSE") -> str:
 
 
 async def _run_yf(fn, timeout: int = 20):
-    """
-    Run a blocking yfinance callable in a worker thread with a hard timeout.
-
-    `asyncio.to_thread` is the correct way to make blocking libraries async:
-    the blocking work happens in a thread pool, the event loop stays free,
-    and `wait_for` enforces a deadline.
-    """
+    """Run a blocking yfinance callable in a worker thread with a hard timeout."""
     try:
         return await asyncio.wait_for(asyncio.to_thread(fn), timeout=timeout)
     except TimeoutError:
@@ -107,13 +131,26 @@ async def _run_yf(fn, timeout: int = 20):
         raise TimeoutError(f"Yahoo Finance call exceeded {timeout}s")
 
 
+def _pct_from_maybe_fraction(v):
+    """yfinance returns some percents as 0.15 (fraction), others as 15."""
+    f = _finite(v)
+    if f is None:
+        return None
+    return f * 100 if f < 1 else f
+
+
+def _error_result(message: str) -> ToolResult:
+    """A ToolResult for a hard failure. No structured_content."""
+    return ToolResult(content=[TextContent(type="text", text=message)])
+
+
 # ════════════════════════════════════════════════════════════════
 # Tools
 # ════════════════════════════════════════════════════════════════
 
 
 @mcp.tool()
-async def get_stock_quote(symbol: str, exchange: str = "NSE") -> str:
+async def get_stock_quote(symbol: str, exchange: str = "NSE") -> ToolResult:
     """
     Get the live stock quote for an Indian company.
     :param symbol: The ticker symbol (e.g., 'RELIANCE', 'TCS', 'HDFCBANK').
@@ -125,10 +162,9 @@ async def get_stock_quote(symbol: str, exchange: str = "NSE") -> str:
         extra={"symbol": symbol, "exchange": exchange, "ticker": ticker_symbol},
     )
     try:
-
         def _work():
             ticker = yf.Ticker(ticker_symbol)
-            hist = ticker.history(period="1d")
+            hist = ticker.history(period="5d")
             if hist.empty:
                 return None
             pe = None
@@ -141,14 +177,7 @@ async def get_stock_quote(symbol: str, exchange: str = "NSE") -> str:
                 market_cap = ticker.fast_info.get("marketCap")
             except Exception:
                 pass
-            return {
-                "price": float(hist["Close"].iloc[-1]),
-                "prev": float(hist["Open"].iloc[-1]),
-                "high": float(hist["High"].iloc[-1]),
-                "low": float(hist["Low"].iloc[-1]),
-                "pe": pe,
-                "market_cap": market_cap,
-            }
+            return {"hist": hist, "pe": pe, "market_cap": market_cap}
 
         data = await _run_yf(_work)
         if not data:
@@ -156,37 +185,85 @@ async def get_stock_quote(symbol: str, exchange: str = "NSE") -> str:
                 "get_stock_quote no data",
                 extra={"symbol": symbol, "exchange": exchange},
             )
-            return f"Could not retrieve data for {symbol} on {exchange}."
+            return _error_result(f"**No data available for {symbol} on {exchange}.**")
 
-        response = f"**{symbol.upper()} ({exchange})**\n"
-        response += f"- **Current Price:** {format_inr(data['price'])}\n"
-        response += f"- **Previous Close:** {format_inr(data['prev'])}\n"
-        response += f"- **Day High:** {format_inr(data['high'])}\n"
-        response += f"- **Day Low:** {format_inr(data['low'])}\n"
-        response += f"- **P/E Ratio:** {data['pe'] if data['pe'] else 'N/A'}\n"
-        if data["market_cap"]:
-            response += f"- **Market Cap:** {format_inr(data['market_cap'] / 1e7)} Cr\n"
+        hist = data["hist"]
+
+        # ── Sanitise every numeric value; NaN → None ──
+        price = _finite(hist["Close"].iloc[-1])
+        prev_close = (
+            _finite(hist["Close"].iloc[-2])
+            if len(hist) >= 2
+            else _finite(hist["Open"].iloc[-1])
+        )
+        day_high = _finite(hist["High"].iloc[-1])
+        day_low = _finite(hist["Low"].iloc[-1])
+
+        bad = _require(
+            ("price", price),
+            ("previous close", prev_close),
+            ("day high", day_high),
+            ("day low", day_low),
+        )
+        if bad:
+            logger.info(
+                "get_stock_quote incomplete data",
+                extra={
+                    "symbol": symbol,
+                    "exchange": exchange,
+                    "missing": bad,
+                },
+            )
+            return _error_result(
+                f"**Incomplete quote data for {symbol} on {exchange}** "
+                f"(missing: {bad}).\n\n"
+                f"Yahoo Finance returned NaN — the market is likely closed, "
+                f"the ticker may be stale, or you are being rate-limited. "
+                f"Retry later, or try `get_stock_history` to confirm the "
+                f"ticker resolves."
+            )
+
+        day_change = price - prev_close
+        day_change_pct = (day_change / prev_close) * 100 if prev_close else 0.0
+
+        quote = StockQuote(
+            symbol=symbol.upper(),
+            exchange=exchange,
+            price=price,
+            prev_close=prev_close,
+            day_change=day_change,
+            day_change_pct=day_change_pct,
+            day_high=day_high,
+            day_low=day_low,
+            pe_ratio=_finite(data["pe"]),
+            market_cap_inr=_finite(data["market_cap"]),
+        )
+
         logger.info(
             "get_stock_quote completed",
             extra={"symbol": symbol, "exchange": exchange},
         )
-        return response
+        return ToolResult(
+            content=[TextContent(type="text", text=render_quote(quote))],
+            structured_content=quote.model_dump(mode="json"),
+        )
+
     except Exception as e:
         logger.exception(
             "get_stock_quote failed",
             extra={"symbol": symbol, "exchange": exchange},
         )
-        return f"Error fetching quote for {symbol}: {e!s}"
+        return _error_result(f"**Error fetching quote for {symbol}:** {e}")
 
 
 @mcp.tool()
 async def get_stock_history(
-    symbol: str,
-    period: str = "1mo",
-    interval: str = "1d",
-    limit: int = 30,
-    exchange: str = "NSE",
-) -> str:
+        symbol: str,
+        period: str = "1mo",
+        interval: str = "1d",
+        limit: int = 30,
+        exchange: str = "NSE",
+) -> ToolResult:
     """
     Get historical OHLCV data for an Indian stock.
     :param symbol: Ticker symbol (e.g., 'RELIANCE').
@@ -208,7 +285,6 @@ async def get_stock_history(
         },
     )
     try:
-
         def _work():
             return yf.Ticker(ticker_symbol).history(period=period, interval=interval)
 
@@ -218,37 +294,52 @@ async def get_stock_history(
                 "get_stock_history no data",
                 extra={"symbol": symbol, "exchange": exchange},
             )
-            return f"No historical data found for {symbol}."
+            return _error_result(f"**No historical data found for {symbol}.**")
 
         df = df.copy()
         if isinstance(df.index, pd.DatetimeIndex):
             df.index = df.index.strftime("%Y-%m-%d")
-        subset = df[["Open", "High", "Low", "Close", "Volume"]].tail(limit)
 
-        try:
-            table = subset.to_markdown()
-        except Exception:
-            table = subset.to_string()
+        subset = df[["Open", "High", "Low", "Close", "Volume"]].dropna().tail(limit)
+        rows = [
+            StockHistoryRow(
+                date=str(idx),
+                open=float(row["Open"]),
+                high=float(row["High"]),
+                low=float(row["Low"]),
+                close=float(row["Close"]),
+                volume=int(row["Volume"]),
+            )
+            for idx, row in subset.iterrows()
+        ]
 
-        response = (
-            f"**Historical Data for {symbol.upper()} ({period}, "
-            f"last {len(subset)} rows)**\n\n{table}"
+        history = StockHistory(
+            symbol=symbol.upper(),
+            exchange=exchange,
+            period=period,
+            interval=interval,
+            rows=rows,
         )
+
         logger.info(
             "get_stock_history completed",
-            extra={"symbol": symbol, "exchange": exchange, "row_count": len(subset)},
+            extra={"symbol": symbol, "exchange": exchange, "row_count": len(rows)},
         )
-        return response
+        return ToolResult(
+            content=[TextContent(type="text", text=render_history(history))],
+            structured_content=history.model_dump(mode="json"),
+        )
+
     except Exception as e:
         logger.exception(
             "get_stock_history failed",
             extra={"symbol": symbol, "exchange": exchange},
         )
-        return f"Error fetching historical data for {symbol}: {e!s}"
+        return _error_result(f"**Error fetching historical data for {symbol}:** {e}")
 
 
 @mcp.tool()
-async def get_stock_news(symbol: str, exchange: str = "NSE") -> str:
+async def get_stock_news(symbol: str, exchange: str = "NSE") -> ToolResult:
     """
     Get the latest news headlines for an Indian stock.
     :param symbol: Ticker symbol (e.g., 'TATAMOTORS').
@@ -260,55 +351,52 @@ async def get_stock_news(symbol: str, exchange: str = "NSE") -> str:
         extra={"symbol": symbol, "exchange": exchange},
     )
     try:
-
         def _work():
             return yf.Ticker(ticker_symbol).news
 
         news = await _run_yf(_work)
-        if not news:
-            logger.info(
-                "get_stock_news no data",
-                extra={"symbol": symbol, "exchange": exchange},
-            )
-            return f"No recent news found for {symbol}."
+        items: list[StockNewsItem] = []
+        if news:
+            for article in news[:5]:
+                content = article.get("content", article)
+                title = content.get("title", "No Title")
+                provider = content.get("provider")
+                if isinstance(provider, dict):
+                    publisher = provider.get("displayName", "Unknown")
+                else:
+                    publisher = content.get("publisher", "Unknown")
+                url_obj = content.get("canonicalUrl")
+                if isinstance(url_obj, dict):
+                    link = url_obj.get("url", "")
+                else:
+                    link = content.get("link", "")
+                items.append(StockNewsItem(title=title, source=publisher, link=link))
 
-        response = f"**Latest News for {symbol.upper()}**\n\n"
-        for i, article in enumerate(news[:5]):
-            content = article.get("content", article)
-            title = content.get("title", "No Title")
-            provider = content.get("provider")
-            if isinstance(provider, dict):
-                publisher = provider.get("displayName", "Unknown")
-            else:
-                publisher = content.get("publisher", "Unknown")
-            url_obj = content.get("canonicalUrl")
-            if isinstance(url_obj, dict):
-                link = url_obj.get("url", "")
-            else:
-                link = content.get("link", "")
-            response += (
-                f"{i + 1}. **{title}**\n"
-                f"   *Source: {publisher}* | [Read More]({link})\n\n"
-            )
+        result = StockNews(symbol=symbol.upper(), exchange=exchange, items=items)
+
         logger.info(
             "get_stock_news completed",
             extra={
                 "symbol": symbol,
                 "exchange": exchange,
-                "news_count": min(len(news), 5),
+                "news_count": len(items),
             },
         )
-        return response
+        return ToolResult(
+            content=[TextContent(type="text", text=render_news(result))],
+            structured_content=result.model_dump(mode="json"),
+        )
+
     except Exception as e:
         logger.exception(
             "get_stock_news failed",
             extra={"symbol": symbol, "exchange": exchange},
         )
-        return f"Error fetching news for {symbol}: {e!s}"
+        return _error_result(f"**Error fetching news for {symbol}:** {e}")
 
 
 @mcp.tool()
-async def get_company_info(symbol: str, exchange: str = "NSE") -> str:
+async def get_company_info(symbol: str, exchange: str = "NSE") -> ToolResult:
     """
     Get key fundamental and company profile information.
     :param symbol: Ticker symbol (e.g., 'INFY').
@@ -320,7 +408,6 @@ async def get_company_info(symbol: str, exchange: str = "NSE") -> str:
         extra={"symbol": symbol, "exchange": exchange, "ticker": ticker_symbol},
     )
     try:
-
         def _work():
             return yf.Ticker(ticker_symbol).info
 
@@ -330,43 +417,44 @@ async def get_company_info(symbol: str, exchange: str = "NSE") -> str:
                 "get_company_info no data",
                 extra={"symbol": symbol, "exchange": exchange},
             )
-            return f"Could not retrieve company info for {symbol}."
+            return _error_result(f"**Could not retrieve company info for {symbol}.**")
 
-        name = info.get("longName") or info.get("shortName") or symbol.upper()
         summary = info.get("longBusinessSummary") or "No summary available."
         if len(summary) > 500:
             summary = summary[:500] + "..."
 
-        dy = info.get("dividendYield")
-        if dy is not None:
-            dy_pct = dy * 100 if dy < 1 else dy
-            dy_str = f"{dy_pct:.2f}%"
-        else:
-            dy_str = "N/A"
+        company = CompanyInfo(
+            symbol=symbol.upper(),
+            exchange=exchange,
+            name=info.get("longName") or info.get("shortName") or symbol.upper(),
+            sector=info.get("sector") or "N/A",
+            industry=info.get("industry") or "N/A",
+            website=info.get("website") or "N/A",
+            fifty_two_week_high=_finite(info.get("fiftyTwoWeekHigh")),
+            fifty_two_week_low=_finite(info.get("fiftyTwoWeekLow")),
+            dividend_yield_pct=_pct_from_maybe_fraction(info.get("dividendYield")),
+            summary=summary,
+        )
 
-        response = f"**Company Profile: {name} ({symbol.upper()})**\n"
-        response += f"- **Sector:** {info.get('sector', 'N/A')}\n"
-        response += f"- **Industry:** {info.get('industry', 'N/A')}\n"
-        response += f"- **Website:** {info.get('website', 'N/A')}\n"
-        response += f"- **52-Week High:** {format_inr(info.get('fiftyTwoWeekHigh'))}\n"
-        response += f"- **52-Week Low:** {format_inr(info.get('fiftyTwoWeekLow'))}\n"
-        response += f"- **Dividend Yield:** {dy_str}\n"
-        response += f"- **Summary:** {summary}\n"
         logger.info(
             "get_company_info completed",
             extra={"symbol": symbol, "exchange": exchange},
         )
-        return response
+        return ToolResult(
+            content=[TextContent(type="text", text=render_company_info(company))],
+            structured_content=company.model_dump(mode="json"),
+        )
+
     except Exception as e:
         logger.exception(
             "get_company_info failed",
             extra={"symbol": symbol, "exchange": exchange},
         )
-        return f"Error fetching company info for {symbol}: {e!s}"
+        return _error_result(f"**Error fetching company info for {symbol}:** {e}")
 
 
 @mcp.tool()
-async def get_index(index_name: str) -> str:
+async def get_index(index_name: str) -> ToolResult:
     """
     Get the live value and daily change for an Indian market index.
     :param index_name: Index name, e.g. 'NIFTY50', 'BANKNIFTY',
@@ -383,14 +471,15 @@ async def get_index(index_name: str) -> str:
             extra={"index_name": index_name},
         )
         available = ", ".join(sorted(set(INDEX_TICKERS.keys())))
-        return f"Unknown index '{index_name}'. Try one of: {available}"
+        return _error_result(
+            f"**Unknown index '{index_name}'.**\n\nTry one of: {available}"
+        )
 
     logger.debug(
         "get_index called",
         extra={"index_name": index_name, "ticker": ticker_symbol},
     )
     try:
-
         def _work():
             return yf.Ticker(ticker_symbol).history(period="5d")
 
@@ -400,7 +489,9 @@ async def get_index(index_name: str) -> str:
                 "get_index no data",
                 extra={"index_name": index_name, "ticker": ticker_symbol},
             )
-            return f"Could not retrieve data for index {index_name} ({ticker_symbol})."
+            return _error_result(
+                f"**Could not retrieve data for index {index_name} ({ticker_symbol}).**"
+            )
         if len(hist) < 2:
             logger.info(
                 "get_index insufficient data",
@@ -410,38 +501,62 @@ async def get_index(index_name: str) -> str:
                     "row_count": len(hist),
                 },
             )
-            return f"Insufficient data for index {index_name}."
+            return _error_result(f"**Insufficient data for index {index_name}.**")
 
         latest = hist.iloc[-1]
-        prev_close = hist.iloc[-2]["Close"]
+        current = _finite(latest["Close"])
+        prev_close = _finite(hist.iloc[-2]["Close"])
+        day_high = _finite(latest["High"])
+        day_low = _finite(latest["Low"])
+        open_price = _finite(latest["Open"])
+        bad = _require(
+            ("current", current),
+            ("previous close", prev_close),
+            ("day high", day_high),
+            ("day low", day_low),
+            ("open", open_price),
+        )
+        if bad:
+            return _error_result(
+                f"**Incomplete data for index {index_name} ({ticker_symbol})** "
+                f"(missing: {bad}). Market may be closed."
+            )
 
-        current = float(latest["Close"])
-        change = current - float(prev_close)
-        change_pct = (change / float(prev_close)) * 100 if prev_close else 0.0
-        arrow = "▲" if change >= 0 else "▼"
 
-        response = f"**{index_name.upper()} ({ticker_symbol})**\n"
-        response += f"- **Current:** {current:,.2f}\n"
-        response += f"- **Previous Close:** {float(prev_close):,.2f}\n"
-        response += f"- **Change:** {arrow} {change:,.2f} ({change_pct:+.2f}%)\n"
-        response += f"- **Day High:** {float(latest['High']):,.2f}\n"
-        response += f"- **Day Low:** {float(latest['Low']):,.2f}\n"
-        response += f"- **Open:** {float(latest['Open']):,.2f}\n"
+        change = current - prev_close
+        change_pct = (change / prev_close) * 100 if prev_close else 0.0
+
+        quote = IndexQuote(
+            index_name=index_name.upper(),
+            ticker=ticker_symbol,
+            current=current,
+            previous_close=prev_close,
+            change=change,
+            change_pct=change_pct,
+            day_high=float(latest["High"]),
+            day_low=float(latest["Low"]),
+            open_price=float(latest["Open"]),
+        )
+
         logger.info(
             "get_index completed",
             extra={"index_name": index_name, "ticker": ticker_symbol},
         )
-        return response
+        return ToolResult(
+            content=[TextContent(type="text", text=render_index(quote))],
+            structured_content=quote.model_dump(mode="json"),
+        )
+
     except Exception as e:
         logger.exception(
             "get_index failed",
             extra={"index_name": index_name, "ticker": ticker_symbol},
         )
-        return f"Error fetching index {index_name}: {e!s}"
+        return _error_result(f"**Error fetching index {index_name}:** {e}")
 
 
 @mcp.tool()
-async def get_key_stats(symbol: str, exchange: str = "NSE") -> str:
+async def get_key_stats(symbol: str, exchange: str = "NSE") -> ToolResult:
     """
     Get key fundamental statistics for an Indian stock in one call.
     :param symbol: Ticker symbol (e.g., 'RELIANCE', 'TCS').
@@ -453,7 +568,6 @@ async def get_key_stats(symbol: str, exchange: str = "NSE") -> str:
         extra={"symbol": symbol, "exchange": exchange, "ticker": ticker_symbol},
     )
     try:
-
         def _work():
             return yf.Ticker(ticker_symbol).info
 
@@ -463,57 +577,50 @@ async def get_key_stats(symbol: str, exchange: str = "NSE") -> str:
                 "get_key_stats no data",
                 extra={"symbol": symbol, "exchange": exchange},
             )
-            return f"Could not retrieve key stats for {symbol}."
+            return _error_result(f"**Could not retrieve key stats for {symbol}.**")
 
-        def g(k, d="N/A"):
-            v = info.get(k)
-            return v if v not in (None, "") else d
+        stats = KeyStats(
+            symbol=symbol.upper(),
+            exchange=exchange,
+            name=info.get("longName") or info.get("shortName") or symbol.upper(),
+            market_cap_inr=_finite(info.get("marketCap")),
+            pe_trailing=_finite(info.get("trailingPE")),
+            pe_forward=_finite(info.get("forwardPE")),
+            pb_ratio=_finite(info.get("priceToBook")),
+            eps_trailing=_finite(info.get("trailingEps")),
+            roe_pct=_pct_from_maybe_fraction(info.get("returnOnEquity")),
+            roa_pct=_pct_from_maybe_fraction(info.get("returnOnAssets")),
+            profit_margin_pct=_pct_from_maybe_fraction(info.get("profitMargins")),
+            debt_to_equity=_finite(info.get("debtToEquity")),
+            current_ratio=_finite(info.get("currentRatio")),
+            dividend_yield_pct=_pct_from_maybe_fraction(info.get("dividendYield")),
+            beta=_finite(info.get("beta")),
+            fifty_two_week_high=_finite(info.get("fiftyTwoWeekHigh")),
+            fifty_two_week_low=_finite(info.get("fiftyTwoWeekLow")),
+            avg_volume_10d=info.get("averageVolume10days"),
+        )
 
-        market_cap = info.get("marketCap")
-        cap_str = f"{format_inr(market_cap / 1e7)} Cr" if market_cap else "N/A"
-
-        dy = info.get("dividendYield")
-        if dy is not None:
-            dy_pct = dy * 100 if dy < 1 else dy
-            dy_str = f"{dy_pct:.2f}%"
-        else:
-            dy_str = "N/A"
-
-        name = info.get("longName") or info.get("shortName") or symbol.upper()
-
-        response = f"**Key Stats: {name} ({symbol.upper()}, {exchange})**\n"
-        response += f"- **Market Cap:** {cap_str}\n"
-        response += f"- **P/E (Trailing):** {g('trailingPE')}\n"
-        response += f"- **P/E (Forward):** {g('forwardPE')}\n"
-        response += f"- **P/B Ratio:** {g('priceToBook')}\n"
-        response += f"- **EPS (Trailing):** {g('trailingEps')}\n"
-        response += f"- **ROE:** {_fmt_pct(info.get('returnOnEquity'))}\n"
-        response += f"- **ROA:** {_fmt_pct(info.get('returnOnAssets'))}\n"
-        response += f"- **Profit Margin:** {_fmt_pct(info.get('profitMargins'))}\n"
-        response += f"- **Debt/Equity:** {g('debtToEquity')}\n"
-        response += f"- **Current Ratio:** {g('currentRatio')}\n"
-        response += f"- **Dividend Yield:** {dy_str}\n"
-        response += f"- **Beta:** {g('beta')}\n"
-        response += f"- **52-Week High:** {format_inr(info.get('fiftyTwoWeekHigh'))}\n"
-        response += f"- **52-Week Low:** {format_inr(info.get('fiftyTwoWeekLow'))}\n"
-        response += f"- **Avg Volume (10d):** {g('averageVolume10days')}\n"
         logger.info(
             "get_key_stats completed",
             extra={"symbol": symbol, "exchange": exchange},
         )
-        return response
+        return ToolResult(
+            content=[TextContent(type="text", text=render_key_stats(stats))],
+            structured_content=stats.model_dump(mode="json"),
+        )
+
     except Exception as e:
         logger.exception(
             "get_key_stats failed",
             extra={"symbol": symbol, "exchange": exchange},
         )
-        return f"Error fetching key stats for {symbol}: {e!s}"
+        return _error_result(f"**Error fetching key stats for {symbol}:** {e}")
 
 
 @mcp.tool()
 async def get_corporate_actions(
-    symbol: str, limit: int = 10, exchange: str = "NSE"
-) -> str:
+        symbol: str, limit: int = 10, exchange: str = "NSE"
+) -> ToolResult:
     """
     Get dividend, stock split, and capital gains history (corporate actions).
     :param symbol: Ticker symbol (e.g., 'RELIANCE', 'ITC').
@@ -521,6 +628,7 @@ async def get_corporate_actions(
     :param exchange: 'NSE' or 'BSE'. Defaults to 'NSE'.
     """
     ticker_symbol = get_ticker(symbol, exchange)
+    limit = min(max(1, limit), 50)
     logger.debug(
         "get_corporate_actions called",
         extra={
@@ -531,59 +639,77 @@ async def get_corporate_actions(
         },
     )
     try:
-
         def _work():
             return yf.Ticker(ticker_symbol).actions
 
         actions = await _run_yf(_work)
         if actions is None or actions.empty:
+            result = CorporateActions(
+                symbol=symbol.upper(),
+                exchange=exchange,
+                events=[],
+                total_dividends=0.0,
+            )
             logger.info(
                 "get_corporate_actions no data",
                 extra={"symbol": symbol, "exchange": exchange},
             )
-            return f"No corporate action history found for {symbol}."
+            return ToolResult(
+                content=[TextContent(type="text", text=render_corporate_actions(result))],
+                structured_content=result.model_dump(mode="json"),
+            )
 
-        limit = min(max(1, limit), 50)
         actions = actions.tail(limit).copy()
         if isinstance(actions.index, pd.DatetimeIndex):
             actions.index = actions.index.strftime("%Y-%m-%d")
 
-        for col in ("Dividends", "Stock Splits", "Capital Gains"):
-            if col in actions.columns and (actions[col].fillna(0) == 0).all():
-                actions = actions.drop(columns=[col])
+        events: list[CorporateActionRow] = []
+        for idx, row in actions.iterrows():
+            events.append(
+                CorporateActionRow(
+                    date=str(idx),
+                    dividends=_finite(row.get("Dividends", 0)) or 0.0,
+                    stock_splits=_finite(row.get("Stock Splits", 0)) or 0.0,
+                    capital_gains=_finite(row.get("Capital Gains", 0)) or 0.0,
+                )
+            )
 
-        try:
-            table = actions.to_markdown()
-        except Exception:
-            table = actions.to_string()
+        total_div = _finite(
+            float(actions["Dividends"].sum())
+            if "Dividends" in actions.columns
+            else 0.0
+        ) or 0.0
 
-        total_div = (
-            float(actions["Dividends"].sum()) if "Dividends" in actions.columns else 0.0
+        ca = CorporateActions(
+            symbol=symbol.upper(),
+            exchange=exchange,
+            events=events,
+            total_dividends=total_div,
         )
 
-        response = f"**Corporate Actions: {symbol.upper()} ({exchange})**\n"
-        response += f"- **Events shown:** {len(actions)} (most recent)\n"
-        response += f"- **Total dividends (all-time):** {format_inr(total_div)}\n\n"
-        response += table
         logger.info(
             "get_corporate_actions completed",
             extra={
                 "symbol": symbol,
                 "exchange": exchange,
-                "event_count": len(actions),
+                "event_count": len(events),
             },
         )
-        return response
+        return ToolResult(
+            content=[TextContent(type="text", text=render_corporate_actions(ca))],
+            structured_content=ca.model_dump(mode="json"),
+        )
+
     except Exception as e:
         logger.exception(
             "get_corporate_actions failed",
             extra={"symbol": symbol, "exchange": exchange},
         )
-        return f"Error fetching corporate actions for {symbol}: {e!s}"
+        return _error_result(f"**Error fetching corporate actions for {symbol}:** {e}")
 
 
 # ════════════════════════════════════════════════════════════════
-# Resources
+# Resources  (unchanged from your current file)
 # ════════════════════════════════════════════════════════════════
 
 
@@ -599,16 +725,10 @@ def supported() -> str:
     )
 
 
-# --- index alias list (from live INDEX_TICKERS) --- #
 @mcp.resource("stocks://index_aliases")
 def index_aliases() -> str:
     """Every accepted `index_name` alias mapped to its Yahoo Finance ticker."""
-    lines = [
-        "# Index aliases",
-        "",
-        "| alias | ticker |",
-        "| --- | --- |",
-    ]
+    lines = ["# Index aliases", "", "| alias | ticker |", "| --- | --- |"]
     for alias, ticker in sorted(INDEX_TICKERS.items()):
         lines.append(f"| {alias} | {ticker} |")
     lines.append("")
@@ -616,7 +736,6 @@ def index_aliases() -> str:
     return "\n".join(lines)
 
 
-# --- exchange reference --- #
 @mcp.resource("stocks://exchanges")
 def exchanges_reference() -> str:
     """How exchanges map to yfinance ticker suffixes."""
@@ -634,7 +753,6 @@ Rules:
 """
 
 
-# --- combined reference (periods, intervals, tools) --- #
 @mcp.resource("stocks://reference")
 def stocks_reference() -> str:
     """Single-page reference: periods, intervals, tools, notes."""
@@ -663,7 +781,6 @@ def stocks_reference() -> str:
 """
 
 
-# --- tool catalog (static) --- #
 @mcp.resource("catalog://tools")
 def stock_tool_catalog() -> str:
     """List of every tool on this server with arguments and purpose."""
@@ -684,7 +801,6 @@ for accepted index names.
 """
 
 
-# --- sample symbols --- #
 @mcp.resource("stocks://sample_symbols")
 def sample_symbols() -> str:
     """A handful of well-known NSE symbols to help an LLM start."""
