@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "college-info": {
+      "command": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\.venv\\Scripts\\python.exe",
+      "args": [
+        "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\mcp_servers\\college_mcp.py"
+      ],
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs",
+      "env": {
+        "COLLEGE_DB_PATH": ""
+      },
+      "type": "stdio"
+    },
+    "indian-stock": {
+      "command": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\.venv\\Scripts\\python.exe",
+      "args": [
+        "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\mcp_servers\\indian_stock_market_mcp.py"
+      ],
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs",
+      "type": "stdio"
+    }
+  }
+}

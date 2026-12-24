@@ -30,12 +30,18 @@ git clone <your-repo-url> Local-MCP-Severs
 cd Local-MCP-Severs
 ```
 
-**Verify:** you are inside the repository root.
+**Verify:** you are inside the repository root and the key files exist.
 
 ```powershell
-Test-Path .\mcp_servers\college_mcp.py   # → True
+Test-Path .\mcp_servers\college_mcp.py              # → True
 Test-Path .\mcp_servers\indian_stock_market_mcp.py  # → True
+Test-Path .\model\stock_models.py                   # → True
+Test-Path .\model\college_models.py                 # → True
+Test-Path .\model\__init__.py                       # → True
 ```
+
+All five must be `True`. If any is `False`, the repository is missing a file
+from the Option B refactor — re-pull or re-copy that file before continuing.
 
 ---
 
@@ -64,7 +70,7 @@ source .venv/bin/activate
 
 **Verify** — your prompt is now prefixed with `(.venv)`.
 
-Also confirm the interpreter that `python` resolves to is inside `.venv`:
+Confirm the interpreter that `python` resolves to is inside `.venv`:
 
 ```powershell
 (Get-Command python).Source
@@ -89,7 +95,7 @@ python -m pip install -r requirements.txt
 **Verify:**
 
 ```powershell
-python -c "import fastmcp, aiosqlite, yfinance, pydantic, dotenv; print('Deps OK')"
+python -c "import fastmcp, aiosqlite, yfinance, pydantic, dotenv, pandas; print('Deps OK')"
 ```
 
 You should see `Deps OK`.
@@ -120,7 +126,7 @@ Test-Path .\college_db\college_university.db                 # → True
 (Get-Item .\college_db\college_university.db).Length         # → > 0
 ```
 
-If you want to sanity-check the schema:
+Sanity-check the schema:
 
 ```powershell
 python -c "import sqlite3; c=sqlite3.connect('college_db/college_university.db'); print([r[0] for r in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\")])"
@@ -134,13 +140,58 @@ Expected: `['colleges', 'students', 'faculty', 'staff', 'departments', 'student_
 
 Create `.env` in the **repository root** if it does not exist.
 
+### 5.1 Minimal `.env` (server runs, uses built-in defaults)
+
 ```dotenv
 LOG_LEVEL=INFO
 LOG_FILE=logs/mcp-servers.log
 COLLEGE_DB_PATH=college_db/college_university.db
 COLLEGE_MAX_ROWS=200
+```
+
+This is enough to start both servers and pass every tool test. `INDEX_TICKERS`
+will fall back to a small built-in default (`NIFTY50`, `NIFTY_50`, `NIFTY`).
+
+### 5.2 Full `.env` (with a custom `INDEX_TICKERS` map)
+
+Add **exactly one** line for `INDEX_TICKERS`. The value must be a
+**single-line JSON object** wrapped in **single quotes**:
+
+```dotenv
 INDEX_TICKERS='{"NIFTY50":"^NSEI","NIFTY_50":"^NSEI","NIFTY":"^NSEI","BANKNIFTY":"^NSEBANK","BANK_NIFTY":"^NSEBANK","NIFTYMIDCAP50":"^NSEMDCP50","NIFTY_MIDCAP_50":"^NSEMDCP50","NIFTYIT":"^CNXIT","NIFTY_IT":"^CNXIT","NIFTYAUTO":"^CNXAUTO","NIFTY_AUTO":"^CNXAUTO","NIFTYPHARMA":"^CNXPHARMA","NIFTY_PHARMA":"^CNXPHARMA","NIFTYFMCG":"^CNXFMCG","NIFTY_FMCG":"^CNXFMCG","NIFTYMETAL":"^CNXMETAL","NIFTY_METAL":"^CNXMETAL","NIFTYENERGY":"^CNXENERGY","NIFTY_ENERGY":"^CNXENERGY","NIFTYFIN":"^CNXFIN","NIFTY_FIN":"^CNXFIN","NIFTY100":"^CNX100","NIFTY_100":"^CNX100","NIFTY500":"^CNX500","NIFTY_500":"^CNX500","INDIAVIX":"^INDIAVIX","INDIA_VIX":"^INDIAVIX"}'
 ```
+
+**Rules** — breaking any one of these causes dotenv to fail or the JSON to be
+malformed:
+
+- ❌ Multi-line (`KEY = [ ... ]`, or a wrapped JSON value)
+- ❌ Space around `=` (`INDEX_TICKERS = {...}`) — some dotenv versions reject it
+- ❌ Python literal (`{'k': 'v'}`) — must be JSON (double quotes)
+- ❌ Trailing comma before `}` — invalid JSON
+- ❌ Outer double quotes around the JSON — conflicts with the JSON's own quotes
+- ❌ UTF-16 or UTF-8 with BOM — save the file as **UTF-8**
+- ✅ `INDEX_TICKERS='{"k":"v",...}'` — one line, single quotes outside, JSON inside
+
+### 5.3 Verify dotenv parsing
+
+Run this once from the repo root:
+
+```powershell
+python -c "from dotenv import find_dotenv, dotenv_values; import json; p=find_dotenv(); print('file   =', p); v=dotenv_values(p).get('INDEX_TICKERS'); print('raw    =', repr(v)[:120]); print('parsed =', 'OK' if v and json.loads(v) else 'FALLBACK (not set or empty)')"
+```
+
+Expected output:
+
+```
+file   = D:\Tech-Work\AI-Tech\Local-MCP-Severs\.env
+raw    = '{"NIFTY50":"^NSEI",...}'
+parsed = OK
+```
+
+If `file = ''` → dotenv cannot find `.env`. Check that the filename is exactly
+`.env` (not `.env.txt`), and that it lives in the repo root.
+
+If you see `python-dotenv could not parse statement` warnings → see §12.1.
 
 ---
 
@@ -166,24 +217,54 @@ Replace the two `cwd` values with **your** absolute repo path.
 }
 ```
 
+Notes:
+
+- On **macOS / Linux**, use forward slashes: `"mcp_servers/college_mcp.py"`,
+  `"cwd": "/home/you/Local-MCP-Severs"`.
+- `"command": "python"` resolves from `PATH`. **Activate `.venv` first**
+  (see §2) — otherwise your system Python lacks the dependencies.
+- If you cannot activate the venv in the launching terminal, use the venv's
+  absolute interpreter path:
+
+  ```json
+  "command": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\.venv\\Scripts\\python.exe"
+  ```
+
+- `"cwd"` is **required** for `college-info`: its default DB path is relative
+  (`college_db/college_university.db`). With `cwd` pointed at the repo root
+  it resolves correctly regardless of where the client was started.
+
 ---
 
-## 7. Smoke-test the servers
+## 7. Smoke-test the servers (run each directly)
 
 Before touching Inspector, run each server **directly** to catch import and
-config errors on the terminal:
+config errors on the terminal. The MCP client hides child stderr by default,
+so this is the fastest way to see a real traceback.
+
+### 7.1 College server
 
 ```powershell
 python .\mcp_servers\college_mcp.py
 ```
 
-**Expected:** the process starts and *waits* (it does not print anything to
-stdout — that is correct for stdio MCP). Any Python traceback you see here is
-the real bug; fix it before moving on. Press `Ctrl+C` to stop.
+**Expected:** the process starts and *waits* (it does not print to stdout —
+that is correct for stdio MCP). **Any Python traceback you see here is the real
+bug** — fix it before moving on. Press `Ctrl+C` to stop.
+
+### 7.2 Stock server
 
 ```powershell
 python .\mcp_servers\indian_stock_market_mcp.py
 ```
+
+Same behaviour. You should see **no** `python-dotenv could not parse`
+warnings and **no** traceback. If you do, revisit §5.
+
+> **Why run directly?** When a server "connects but tools fail", the MCP
+> client typically reports only `ConnectionClosedError` — the real exception
+> is on the child process's stderr, which the client discards. Running the
+> server manually is the fastest way to see it.
 
 ---
 
@@ -193,31 +274,66 @@ python .\mcp_servers\indian_stock_market_mcp.py
 python .\registry_demo.py
 ```
 
-**Expected output:**
+**Expected output** (truncated):
 
 ```
-Connected to: mcp_servers/indian_stock_market_mcp.py
-Connected to: mcp_servers/college_mcp.py
+Connected to: mcp_servers/indian_stock_market_mcp.py  (Indian Stock Market Server v1.0.0)
+Connected to: mcp_servers/college_mcp.py              (College Info Server v1.0.0)
 
 Available Tools
 ----------------
-<16 tool names, including get_company_info, fee_defaulters, ...>
+[Indian Stock Market Server] get_stock_quote — Get the live stock quote for an Indian company.
+[Indian Stock Market Server] get_stock_history — Get historical OHLCV data for an Indian stock.
+... (7 stock tools)
+[College Info Server] list_colleges — List colleges, with optional city and college-type filters.
+... (9 college tools)
 
-Tool Result:
-...company info for TCS...
+Validating Resources
+----------------
+[Indian Stock Market Server] supported → stocks://supported
+... (5 stock resources + shared catalog://tools)
+[College Info Server] sources_overview → datasources://overview
+... (6 college resources)
 
-Tool Result:
-...list of students with outstanding fees...
+Validating Prompts
+----------------
+[Indian Stock Market Server] analyze_stock(symbol, exchange)
+[Indian Stock Market Server] market_snapshot(indices)
+[Indian Stock Market Server] research_company(symbol, exchange)
+[Indian Stock Market Server] review_dividends(symbol, exchange)
+[College Info Server] find_colleges(city, college_type)
+[College Info Server] analyze_student(student_id)
+[College Info Server] audit_fee_defaulters(min_outstanding, limit)
+[College Info Server] compare_colleges(college_a, college_b)
 ```
 
-If the tools print but the results are empty:
+### 8.1 Confirm the counts
 
-- **Stock side empty** → check internet and ticker validity. `get_company_info`
-  for `TCS` on `NSE` works reliably.
-- **College side empty** → `fee_defaulters` filters on
-  `payment_status IN ('Partial','Pending')` and
-  `outstanding_pending_fee >= min_outstanding`. Try `min_outstanding=0` first.
-  If still empty, the DB may not be loaded — revisit §4.
+The three section headers should each list:
+
+| Section | Expected |
+| --- | --- |
+| Available Tools | **16** entries (7 + 9) |
+| Validating Resources | **11** entries (5 stock + 6 college — `catalog://tools` appears once per server, so 11 unique URIs) |
+| Validating Prompts | **8** entries (4 + 4) |
+
+If prompts are **not 8** — e.g. 2 entries named after resources — see §12.2.
+
+### 8.2 Confirm the `ToolResult` shape (markdown + structured)
+
+The last block of the demo prints tool results. You should see a **markdown
+table** followed by a one-line summary of the structured content:
+
+```
+Tool Result — get_company_info:
+
+## Tata Consultancy Services Limited (TCS, NSE)
+...
+_structured_content keys: dividend_yield_pct, exchange, ..._
+```
+
+If you see a `CallToolResult(...)` repr instead — the demo's `print(result)`
+needs the `show_result()` helper. Add it as shown in §10.1.
 
 ---
 
@@ -235,16 +351,116 @@ If the tools print but the results are empty:
 npx @modelcontextprotocol/inspector --catalog "D:\Tech-Work\AI-Tech\Local-MCP-Severs\mcp_servers\mcp.json"
 ```
 
-**Step 3 — connect and inspect:**
+**Step 3 — connect:**
 
 1. Both `college-info` and `indian-stock` appear in **Servers**.
 2. Click each → status becomes **Connected**.
-3. Open **Tools** → 9 college tools + 7 stock tools.
-4. Call a simple tool:
-    - `list_tables` with `{}` → returns table names.
-    - `get_index` with `{"index_name":"NIFTY50"}` → returns index value.
+3. Open **Tools** → **7 stock tools + 9 college tools**.
 
-**Step 4 — stop**: `Ctrl+C` in the Inspector terminal.
+**Step 4 — call tools and inspect both tabs.** Each tool call has two tabs
+that must **both** be populated for a success path:
+
+- **Results** tab — the markdown block
+- **Structured Output** tab — the typed JSON
+
+### 9.1 Stock server — first tool calls
+
+Call these in order. For each, confirm **both** tabs are populated:
+
+| # | Tool | Arguments | Results tab shows | Structured Output tab shows |
+| --- | --- | --- | --- | --- |
+| S1 | `get_stock_quote` | `{"symbol":"TCS","exchange":"NSE"}` | `## TCS (NSE) — Quote` + 6-row metric table | `{"symbol":"TCS","exchange":"NSE","price":…,"day_change":…}` |
+| S2 | `get_index` | `{"index_name":"NIFTY50"}` | `## NIFTY50 (^NSEI)` + 6-row table with ▲ or ▼ | `{"index_name":"NIFTY50","ticker":"^NSEI","current":…}` |
+| S3 | `get_company_info` | `{"symbol":"TCS"}` | `## Tata Consultancy Services Limited (TCS, NSE)` + profile table + summary | `{"symbol":"TCS","sector":"Technology",…}` |
+| S4 | `get_key_stats` | `{"symbol":"RELIANCE"}` | `## Reliance Industries Limited (RELIANCE, NSE) — Key Stats` + 15-row metric table | `{"symbol":"RELIANCE","pe_trailing":…,"roe_pct":…}` |
+| S5 | `get_stock_history` | `{"symbol":"TCS","period":"5d","interval":"1d","limit":5}` | `## TCS (NSE) — Historical Data` + OHLCV table (≤5 rows) | `{"symbol":"TCS","rows":[{"date":…,"close":…},…]}` |
+| S6 | `get_stock_news` | `{"symbol":"TCS"}` | `## TCS (NSE) — Recent News` + numbered headlines | `{"symbol":"TCS","items":[{"title":…},…]}` |
+| S7 | `get_corporate_actions` | `{"symbol":"ITC","limit":10}` | `## ITC (NSE) — Corporate Actions` + dividends table | `{"symbol":"ITC","events":[…],"total_dividends":…}` |
+
+### 9.2 College server — first tool calls
+
+| # | Tool | Arguments | Results tab shows | Structured Output tab shows |
+| --- | --- | --- | --- | --- |
+| C1 | `list_colleges` | `{"city":"Mumbai","limit":5}` | `## Colleges (N found)` + Markdown table | `{"count":N,"colleges":[{"college_id":…,"city":"Mumbai"}]}` |
+| C2 | `list_tables` | `{}` | `## Tables (N found)` + bullet list | `{"count":N,"tables":[…]}` |
+| C3 | `describe_table` | `{"table_name":"colleges"}` | `## Table: colleges (M columns)` + column table | `{"table":"colleges","column_count":M,"columns":[…]}` |
+| C4 | `read_query` | `{"sql":"SELECT college_id, college_name, city FROM colleges LIMIT 3","limit":3}` | `## Query Result` + dynamic table | `{"row_count":3,"truncated":false,"rows":[…]}` |
+| C5 | `fee_defaulters` | `{"min_outstanding":200,"limit":10}` | `## Fee Defaulters (N found, outstanding ≥ ₹200.00)` + table | `{"count":N,"min_outstanding":200.0,"defaulters":[…]}` |
+| C6 | `search_students` | `{"name_like":"A","limit":5}` | `## Students (N found)` + table | `{"count":N,"students":[…]}` |
+| C7 | `list_sources` | `{}` | `## Configured Data Sources (1)` + table | `{"count":1,"sources":[{"id":"college_main","read_only":true}]}` |
+
+Then two more that need IDs from C1/C6:
+
+| # | Tool | Arguments | Expected |
+| --- | --- | --- | --- |
+| C8 | `college_summary` | `{"college_id":"<an-id-from-C1>"}` | `## <name> (<id>)` + metric table |
+| C9 | `student_profile` | `{"student_id":"<an-id-from-C6>"}` | 3 sections: **Identity**, **Academic**, **Fees** |
+
+### 9.3 Error-path tests — must return markdown, not crash
+
+Try these and confirm the **Results** tab shows a readable markdown error.
+**Structured Output** should be **empty** (error results carry no structured
+content). `is_error` on the client is `True`.
+
+| # | Server | Tool | Arguments | Expected in Results |
+| --- | --- | --- | --- | --- |
+| E1 | stock | `get_index` | `{"index_name":"NOPE"}` | `**Unknown index 'NOPE'.**` + list of valid aliases |
+| E2 | college | `student_profile` | `{"student_id":"NOPE"}` | `**Student not found:** \`NOPE\`` |
+| E3 | college | `college_summary` | `{"college_id":"NOPE"}` | `**College not found:** \`NOPE\`` |
+| E4 | college | `describe_table` | `{"table_name":"nope"}` | `**Unknown table \`nope\`.**` + available list |
+| E5 | college | `read_query` | `{"sql":"DROP TABLE colleges"}` | `**Invalid query:** Only SELECT statements are allowed.` |
+| E6 | college | `read_query` | `{"sql":"SELECT * FROM students; DELETE FROM students"}` | `**Invalid query:** Forbidden keyword found in SQL` |
+| E7 | college | `read_query` | `{"sql":"SELECT * FROM no_such_table"}` | `**Query execution failed:** no such table: no_such_table` |
+
+### 9.4 Resource tests
+
+In the **Resources** tab, click an entry to read it. The templated one
+(`schema://table/{table_name}`) prompts for a table name in the UI.
+
+| # | Server | Resource URI | Expected |
+| --- | --- | --- | --- |
+| R1 | stock | `stocks://supported` | Multi-line reference |
+| R2 | stock | `stocks://index_aliases` | Markdown table of aliases from your `.env` |
+| R3 | stock | `stocks://exchanges` | NSE / BSE table |
+| R4 | stock | `stocks://reference` | One-page reference |
+| R5 | stock | `stocks://sample_symbols` | 9-symbol table |
+| R6 | stock | `catalog://tools` | Stock tools table |
+| R7 | college | `datasources://overview` | `CONFIGURED DATA SOURCES:` list |
+| R8 | college | `schema://college_db` | `# College DB schema` + per-table blocks |
+| R9 | college | `schema://table/students` | `# Table: students` + column table |
+| R10 | college | `stats://college_db` | `# College DB row counts` |
+| R11 | college | `catalog://tools` | College tools table |
+| R12 | college | `colleges://all` | Full colleges Markdown table |
+
+### 9.5 Prompt tests
+
+In the **Prompts** tab, pick a prompt, fill arguments, and Inspector shows the
+**expanded prompt text** (it does not execute — prompts are instructions for a
+downstream LLM).
+
+| # | Server | Prompt | Arguments | Expected first line |
+| --- | --- | --- | --- | --- |
+| P1 | stock | `analyze_stock` | `{"symbol":"TCS"}` | `Analyze \`TCS\` on \`NSE\` using the \`indian-stock\` MCP server.` |
+| P2 | stock | `market_snapshot` | `{}` | `Produce a market snapshot …` with `NIFTY50,BANKNIFTY,INDIAVIX` embedded |
+| P3 | stock | `research_company` | `{"symbol":"INFY"}` | `Do a deep-dive research brief on \`INFY\` (NSE) …` |
+| P4 | stock | `review_dividends` | `{"symbol":"ITC"}` | `Review the dividend and corporate-actions history for \`ITC\` …` |
+| P5 | college | `find_colleges` | `{"city":"Mumbai"}` | `You are helping a user find colleges in **Mumbai**.` |
+| P6 | college | `analyze_student` | `{"student_id":"STU…"}` | `Analyze student \`STU…\` using the \`college-info\` MCP server.` |
+| P7 | college | `audit_fee_defaulters` | `{"min_outstanding":20000,"limit":20}` | `Produce a fee-defaulters audit …` |
+| P8 | college | `compare_colleges` | `{"college_a":"C001","college_b":"C002"}` | `Compare colleges \`C001\` and \`C002\` …` |
+
+### 9.6 Quick pass/fail checklist
+
+- [ ] Both servers show **Connected**
+- [ ] Stock server: **7 tools**, **6 resources**, **4 prompts**
+- [ ] College server: **9 tools**, **6 resources**, **4 prompts**
+- [ ] One stock tool returns both markdown **and** structured output (use S1)
+- [ ] One college tool returns both markdown **and** structured output (use C1)
+- [ ] One resource reads successfully (use R8 or R9)
+- [ ] One prompt expands with your arguments interpolated (use P1)
+- [ ] One error path returns a readable markdown error (use E2 or E5)
+
+**Step 5 — stop**: `Ctrl+C` in the Inspector terminal.
 
 **Alternative (single-server form):**
 
@@ -257,7 +473,72 @@ consume, so you are testing the real config path.
 
 ---
 
-## 10. Connect with Ollama / mcphost
+## 10. Programmatic usage
+
+### 10.1 Add a result helper to `registry_demo.py`
+
+`print(result)` on a `CallToolResult` dumps its whole repr — markdown,
+structured dict, meta, and `is_error`. Add this helper at the top of
+`registry_demo.py` to print just the readable parts:
+
+```python
+def show_result(result) -> None:
+    """Print a CallToolResult readably: markdown first, then a hint of
+    which structured keys are present."""
+    text_blocks = [c.text for c in result.content if hasattr(c, "text")]
+    if text_blocks:
+        print("\n".join(text_blocks))
+
+    if getattr(result, "is_error", False):
+        print("\n[result is an error]")
+        return
+
+    data = getattr(result, "data", None) or getattr(result, "structured_content", None)
+    if data:
+        if isinstance(data, dict):
+            keys = ", ".join(sorted(data.keys()))
+        else:
+            keys = type(data).__name__
+        print(f"\n_structured_content keys: {keys}_")
+```
+
+Then replace each `print(result)` with `show_result(result)`.
+
+### 10.2 Read the two output fields
+
+```python
+result = await run_tool(tool_registry, "get_company_info", {"symbol": "TCS"})
+
+print(result.content[0].text)        # markdown block
+print(result.structured_content)     # typed JSON dict
+print(result.is_error)               # False on success, True on error
+```
+
+### 10.3 Custom usage
+
+```python
+import asyncio
+from mcp_manager import create_tool_registry, close_servers, run_tool
+
+async def main():
+    servers = [
+        "mcp_servers/indian_stock_market_mcp.py",
+        "mcp_servers/college_mcp.py",
+    ]
+    clients, tools, resources, prompts = await create_tool_registry(servers)
+    try:
+        print("\n".join(sorted(tools)))               # all 16 tool names
+        r = await run_tool(tools, "list_colleges", {"city": "Mumbai", "limit": 5})
+        print(r.content[0].text)
+    finally:
+        await close_servers(clients)
+
+asyncio.run(main())
+```
+
+---
+
+## 11. Connect with Ollama / mcphost
 
 With `.venv` activated and `mcphost` installed:
 
@@ -266,7 +547,7 @@ mcphost -m ollama:qwen2.5:latest --config "D:\Tech-Work\AI-Tech\Local-MCP-Severs
 ```
 
 `mcphost` reads `mcpServers` from the JSON, spawns the two Python servers, and
-exposes their tools to the model. Start with a simple prompt:
+exposes their tools to the model. Start with two simple prompts:
 
 ```
 What is the current value of the NIFTY50 index?
@@ -287,51 +568,85 @@ If `mcphost` reports the servers as unavailable:
 
 ---
 
-## 11. Verification checklist
-
-Print and tick off each box:
-
-- [ ] Python 3.10+ verified; `(Get-Command python).Source` points inside `.venv`
-- [ ] `pip install -r requirements.txt` succeeded; `Deps OK` printed
-- [ ] `college_db/college_university.db` exists and is non-empty
-- [ ] `.env` in repo root, UTF-8, no parse warnings
-- [ ] `mcp.json` `cwd` values match your actual repo path
-- [ ] `python .\mcp_servers\college_mcp.py` starts with no traceback
-- [ ] `python .\mcp_servers\indian_stock_market_mcp.py` starts with no traceback
-- [ ] `python .\registry_demo.py` prints all 16 tool names + two results
-- [ ] MCP Inspector connects to both servers and lists their tools
-- [ ] A tool call (any) returns data, not an error
-
-Once every box is ticked, the installation is complete.
-
----
-
 ## 12. Common issues during setup
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `python-dotenv could not parse statement starting at line N` | Bad `.env` syntax on line N | See §12.1 |
-| `ModuleNotFoundError: logging_setup` | Running from wrong directory or missing `sys.path` block | Run from repo root; the `_SCRIPT.parent.parent` block must sit above the `from logging_setup import get_logger` line in both servers |
+| `ModuleNotFoundError: logging_setup` | Running from wrong directory or missing `sys.path` block | Run from repo root; the `_SCRIPT.parent.parent` block must sit above the `from logging_setup import get_logger` line |
+| `ModuleNotFoundError: model.college_models` (or stock) | `model/` file missing | Verify §1 — all five files must exist |
 | `Invalid JSON: trailing characters` when connecting | A logger writes to stdout | Confirm `logging_setup.py` console handler uses `sys.stderr` |
+| `ConnectionClosedError` when connecting the college server | Child crashed at import | Run `python .\mcp_servers\college_mcp.py` **directly** — see §7.1 |
 | `NameError: name 'json' is not defined` | Missing import in stock server | Add `import json` at the top |
 | `RuntimeError: INDEX_TICKERS in .env is not valid JSON` | `.env` value malformed | Re-copy the one-line block from §5.2 |
+| `Tool result contains a non-finite float (nan) at $.price` | `yfinance` returned NaN | Stock server's `_finite()` already guards this; if you add a new tool, use `_finite()` on every numeric from yfinance |
 | `Unknown index 'NIFTYIT'` | Your custom `INDEX_TICKERS` doesn't include it | Add the alias to the JSON, or use the raw ticker `^CNXIT` |
 | `sqlite3.OperationalError: unable to open database file` | `COLLEGE_DB_PATH` relative and CWD is wrong | Set `"cwd"` in `mcp.json`, or set `COLLEGE_DB_PATH` to an absolute path in `.env` |
 | `Failed to parse JSONRPC message from server` | Something wrote non-JSON to stdout | Only logger config can cause this — verify stderr in `logging_setup.py` |
 | Inspector shows `Disconnected` | System Python used | Activate `.venv` before launching Inspector |
-| Tool list empty after connecting | Server failed mid-startup | Run `python mcp_servers/college_mcp.py` manually — you'll see the real traceback |
+| Tool list empty after connecting | Server failed mid-startup | Run `python mcp_servers/college_cpm.py` manually — you'll see the real traceback |
 | `yfinance` returns empty DataFrame | Market closed / bad ticker / throttled | Verify with `get_stock_history`; retry later |
+| Prompts count is 2, not 8 | `prompt_registry[resource.name]` bug in manager | See §12.2 |
 
+### 12.1 Fixing `python-dotenv could not parse statement`
+
+The warning means dotenv hit a line it cannot parse. Three common causes:
+
+1. **Unclosed quote** on a line (`KEY="abc` with no closing `"`). Everything
+   after it fails.
+2. **Non-`KEY=value` syntax** — Python literals, JSON blocks with brackets,
+   `export KEY=value`, `KEY: value`, `KEY = value` with spaces around `=`.
+3. **Encoding** — UTF-16 (Notepad's "Unicode" option) or UTF-8 with BOM.
+
+To fix, from the repo root:
+
+```powershell
+Format-Hex -Path .\.env -Count 4
+```
+
+- Starts with `FF FE` or `FE FF` → UTF-16 → re-save as UTF-8.
+- Starts with `EF BB BF` → UTF-8 with BOM → re-save as UTF-8 **without BOM**.
+
+Then print numbered lines to find the broken one:
+
+```powershell
+Get-Content .\.env | ForEach-Object -Begin {$i=1} -Process { "{0,3}: [{1}]" -f $i, $_; $i++ }
+```
+
+Fix the line, re-run the verification in §5.3, and the warnings should be gone.
+
+### 12.2 Prompts collapsed to 2 entries
+
+If §8.1 shows only **2 prompts** (named `sample_symbols` and `all_colleges` —
+resource names instead of prompt names), the manager is storing prompts under
+the wrong key. Check `mcp_manager.py`:
+
+```python
+prompts = await discover_prompts(client)
+for prompt in prompts:
+    prompt_registry[prompt.name] = { ... }   # must be prompt.name
+```
+
+and the demo reads the singular keys:
+
+```python
+r = entry["resource"]   # ← matches manager's "resource": resource
+p = entry["prompt"]     # ← matches manager's "prompt": prompt
+```
+
+If the manager still uses `prompt_registry[resource.name]` (leftover from the
+resource loop) or the keys don't match between manager and demo, prompts
+collapse or raise `KeyError`. Fix both at once.
 
 ---
 
-## 12. Updating your environment later
+## 13. Updating your environment later
 
 Whenever you pull changes to the repo:
 
 ```powershell
 # from repo root, venv activated
-python -m pip install -r requirements.txt   # if requirements changed
+python -m pip install -r requirements.txt        # if requirements changed
 python Database-setup\load_and_query.py --load   # if CSVs changed
 python .\registry_demo.py                        # quick smoke test
 ```
@@ -342,7 +657,30 @@ edits to a running process.
 
 ---
 
-## 14. Uninstall / reset
+## 14. Verification checklist
+
+Print and tick off each box:
+
+- [ ] Python 3.10+ verified; `(Get-Command python).Source` points inside `.venv`
+- [ ] `pip install -r requirements.txt` succeeded; `Deps OK` printed
+- [ ] `college_db/college_university.db` exists and is non-empty
+- [ ] All five files in §1 verified (`Test-Path` all `True`)
+- [ ] `.env` in repo root, UTF-8, no parse warnings
+- [ ] `mcp.json` `cwd` values match your actual repo path
+- [ ] `python .\mcp_servers\college_mcp.py` starts with no traceback
+- [ ] `python .\mcp_servers\indian_stock_market_mcp.py` starts with no traceback
+- [ ] `python .\registry_demo.py` prints **16 tools, 11 resources, 8 prompts**
+- [ ] Both tool results in the demo print **markdown + `_structured_content keys:`**
+- [ ] MCP Inspector connects to both servers and lists their tools
+- [ ] One stock tool call populates **both** Results and Structured Output (S1)
+- [ ] One college tool call populates **both** Results and Structured Output (C1)
+- [ ] One error path returns markdown, not a crash (E2 or E5)
+
+Once every box is ticked, the installation is complete.
+
+---
+
+## 15. Uninstall / reset
 
 ```powershell
 # Stop Inspector / mcphost first (Ctrl+C).
@@ -358,5 +696,5 @@ Remove-Item -Recurse -Force .\college_db
 Remove-Item -Recurse -Force .\logs
 ```
 
-The repository source, `requirements.txt`, `mcp_servers/`, and
+The repository source, `requirements.txt`, `mcp_servers/`, `model/`, and
 `Database-setup/` stay intact — a fresh setup starts from §2.
