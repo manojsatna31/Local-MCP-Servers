@@ -12,25 +12,24 @@ from pathlib import Path
 import pandas as pd
 import yfinance as yf
 
-
 # ── Project root discovery: must run BEFORE any project-local import ──
-_SCRIPT      = Path(__file__).resolve()
-_PROJECT_ROOT = _SCRIPT.parent.parent          # .../Local-MCP-Severs
+_SCRIPT = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT.parent.parent  # .../Local-MCP-Severs
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
 # Now project-local imports are safe
-from logging_setup import get_logger
-
 # Third-party imports (order does not matter from here on)
 from dotenv import load_dotenv
 from fastmcp import FastMCP
+
+from logging_setup import get_logger
 
 load_dotenv()
 
 logger = get_logger("stock_market_mcp")
 
-from dotenv import find_dotenv, dotenv_values
+from dotenv import dotenv_values, find_dotenv
 
 logger.info("dotenv file = %r", find_dotenv())
 logger.info("dotenv INDEX_TICKERS = %r", dotenv_values().get("INDEX_TICKERS"))
@@ -38,56 +37,21 @@ logger.info("os.environ INDEX_TICKERS = %r", os.environ.get("INDEX_TICKERS"))
 
 mcp = FastMCP("Indian Stock Market Server")
 
-
-
 _raw = os.getenv("INDEX_TICKERS")
 if _raw:
     _raw = _raw.strip().strip("'\"")
     try:
         INDEX_TICKERS = json.loads(_raw)
     except json.JSONDecodeError as e:
-        raise RuntimeError(
-            f"INDEX_TICKERS in .env is not valid JSON: {e}"
-        ) from e
+        raise RuntimeError(f"INDEX_TICKERS in .env is not valid JSON: {e}") from e
 else:
     INDEX_TICKERS = {
-            "NIFTY50": "^NSEI",
-            "NIFTY_50": "^NSEI",
-            "NIFTY": "^NSEI",
+        "NIFTY50": "^NSEI",
+        "NIFTY_50": "^NSEI",
+        "NIFTY": "^NSEI",
     }
 
 logger.info(f"INDEX_TICKERS:{INDEX_TICKERS}")
-
-# INDEX_TICKERS = {
-#     "NIFTY50": "^NSEI",
-#     "NIFTY_50": "^NSEI",
-#     "NIFTY": "^NSEI",
-#     "BANKNIFTY": "^NSEBANK",
-#     "BANK_NIFTY": "^NSEBANK",
-#     "NIFTYMIDCAP50": "^NSEMDCP50",
-#     "NIFTY_MIDCAP_50": "^NSEMDCP50",
-#     "NIFTYIT": "^CNXIT",
-#     "NIFTY_IT": "^CNXIT",
-#     "NIFTYAUTO": "^CNXAUTO",
-#     "NIFTY_AUTO": "^CNXAUTO",
-#     "NIFTYPHARMA": "^CNXPHARMA",
-#     "NIFTY_PHARMA": "^CNXPHARMA",
-#     "NIFTYFMCG": "^CNXFMCG",
-#     "NIFTY_FMCG": "^CNXFMCG",
-#     "NIFTYMETAL": "^CNXMETAL",
-#     "NIFTY_METAL": "^CNXMETAL",
-#     "NIFTYENERGY": "^CNXENERGY",
-#     "NIFTY_ENERGY": "^CNXENERGY",
-#     "NIFTYFIN": "^CNXFIN",
-#     "NIFTY_FIN": "^CNXFIN",
-#     "NIFTY100": "^CNX100",
-#     "NIFTY_100": "^CNX100",
-#     "NIFTY500": "^CNX500",
-#     "NIFTY_500": "^CNX500",
-#     "INDIAVIX": "^INDIAVIX",
-#     "INDIA_VIX": "^INDIAVIX",
-# }
-
 
 # ════════════════════════════════════════════════════════════════
 # Helpers
@@ -633,6 +597,287 @@ def supported() -> str:
         "Tools: get_stock_quote, get_stock_history, get_stock_news, "
         "get_company_info, get_index, get_key_stats, get_corporate_actions\n"
     )
+
+
+# --- index alias list (from live INDEX_TICKERS) --- #
+@mcp.resource("stocks://index_aliases")
+def index_aliases() -> str:
+    """Every accepted `index_name` alias mapped to its Yahoo Finance ticker."""
+    lines = [
+        "# Index aliases",
+        "",
+        "| alias | ticker |",
+        "| --- | --- |",
+    ]
+    for alias, ticker in sorted(INDEX_TICKERS.items()):
+        lines.append(f"| {alias} | {ticker} |")
+    lines.append("")
+    lines.append("Raw tickers (e.g. `^NSEI`) are also accepted by `get_index`.")
+    return "\n".join(lines)
+
+
+# --- exchange reference --- #
+@mcp.resource("stocks://exchanges")
+def exchanges_reference() -> str:
+    """How exchanges map to yfinance ticker suffixes."""
+    return """# Exchanges
+
+| name | suffix | example |
+| --- | --- | --- |
+| NSE | `.NS` | `RELIANCE` → `RELIANCE.NS` |
+| BSE | `.BO` | `RELIANCE` → `RELIANCE.BO` |
+
+Rules:
+- `exchange` argument is case-insensitive (`nse` == `NSE`).
+- Unknown exchanges raise `ValueError` in the server; return a plain error string.
+- All tools default to `exchange="NSE"` when omitted.
+"""
+
+
+# --- combined reference (periods, intervals, tools) --- #
+@mcp.resource("stocks://reference")
+def stocks_reference() -> str:
+    """Single-page reference: periods, intervals, tools, notes."""
+    return """# Indian Stock Market MCP — reference
+
+## History arguments
+- **period**: `5d`, `1mo`, `3mo`, `6mo`, `1y`, `2y`, `5y`, `10y`, `ytd`, `max`
+- **interval**: `1d`, `5d`, `1wk`, `1mo`
+- **limit**: integer, default 30, hard cap 200
+
+## Tools
+| tool | args | returns |
+| --- | --- | --- |
+| get_stock_quote | symbol, exchange | latest quote + day range + P/E + market cap |
+| get_stock_history | symbol, period, interval, limit, exchange | OHLCV table |
+| get_stock_news | symbol, exchange | up to 5 headlines |
+| get_company_info | symbol, exchange | sector, industry, site, 52-wk, yield, summary |
+| get_index | index_name | index value + daily change |
+| get_key_stats | symbol, exchange | valuation, profitability, leverage, beta |
+| get_corporate_actions | symbol, limit, exchange | dividends, splits, capital gains |
+
+## Notes
+- All network calls have a 20-second timeout.
+- Yahoo Finance is not a live exchange feed; data may lag.
+- Results are for research, not investment advice.
+"""
+
+
+# --- tool catalog (static) --- #
+@mcp.resource("catalog://tools")
+def stock_tool_catalog() -> str:
+    """List of every tool on this server with arguments and purpose."""
+    return """# Indian Stock Market MCP — tools
+
+| Tool | Purpose | Required | Optional |
+| --- | --- | --- | --- |
+| get_stock_quote | Latest quote | symbol | exchange |
+| get_stock_history | OHLCV | symbol | period, interval, limit, exchange |
+| get_stock_news | Headlines | symbol | exchange |
+| get_company_info | Company profile | symbol | exchange |
+| get_key_stats | Fundamentals | symbol | exchange |
+| get_index | Index value | index_name | — |
+| get_corporate_actions | Dividend/split history | symbol | limit, exchange |
+
+See `stocks://reference` for periods/intervals and `stocks://index_aliases`
+for accepted index names.
+"""
+
+
+# --- sample symbols --- #
+@mcp.resource("stocks://sample_symbols")
+def sample_symbols() -> str:
+    """A handful of well-known NSE symbols to help an LLM start."""
+    return """# Sample NSE symbols
+
+| symbol | company | sector |
+| --- | --- | --- |
+| RELIANCE | Reliance Industries | Energy |
+| TCS | Tata Consultancy Services | IT |
+| INFY | Infosys | IT |
+| HDFCBANK | HDFC Bank | Financials |
+| ICICIBANK | ICICI Bank | Financials |
+| ITC | ITC Ltd | FMCG |
+| TATAMOTORS | Tata Motors | Auto |
+| SUNPHARMA | Sun Pharma | Pharma |
+| HINDUNILVR | Hindustan Unilever | FMCG |
+
+For BSE, use the same symbols with `exchange="BSE"`.
+"""
+
+
+# ════════════════════════════════════════════════════════════════
+# Prompts
+# ════════════════════════════════════════════════════════════════
+
+
+@mcp.prompt()
+def analyze_stock(symbol: str, exchange: str = "NSE") -> str:
+    """Reusable prompt: one-shot multi-tool analysis of a stock."""
+    return f"""Analyze `{symbol}` on `{exchange}` using the `indian-stock` MCP server.
+
+Call the tools in this order:
+
+1. `get_stock_quote` — current price, day range, P/E, market cap
+2. `get_company_info` — sector, industry, 52-week range, dividend yield, summary
+3. `get_key_stats` — valuation, profitability, leverage, beta
+4. `get_stock_history` with period="6mo", interval="1wk", limit=26 — trend
+5. `get_stock_news` — recent headlines
+6. `get_corporate_actions` with limit=10 — dividends/splits
+
+Then produce:
+
+### Snapshot
+3–4 sentences: what the company does, current price, day move,
+market cap, sector.
+
+### Valuation
+- P/E (trailing & forward) vs sector benchmark *if* known, else note it
+- P/B, EPS, ROE, ROA, profit margin
+- beta (interpret < 1 as low-vol, > 1 as high-vol)
+
+### Price trend (last 6 months, weekly)
+Describe in words: uptrend / downtrend / range-bound. Mention the
+high and low of the sampled window. No fabricated numbers.
+
+### Recent news
+Bullet list of up to 5 headlines with source links.
+
+### Corporate actions
+Latest dividend amount and last split date, if any.
+
+### Risks / caveats
+2–3 bullets: anything anomalous in the numbers (e.g. negative margin,
+high debt/equity, big gap between trailing and forward P/E), plus
+the standard “Yahoo Finance may be delayed” caveat.
+
+Rules:
+- Every number must come from a tool call.
+- If any tool fails, report the error and continue with what you have.
+- Do not give buy/sell advice.
+"""
+
+
+@mcp.prompt()
+def market_snapshot(indices: str = "NIFTY50,BANKNIFTY,INDIAVIX") -> str:
+    """Reusable prompt: broad-market snapshot across a list of indices."""
+    return f"""Produce a market snapshot using the `indian-stock` MCP server.
+
+Indices to fetch (comma-separated in the prompt; call `get_index` once
+per name): {indices}
+
+For each index:
+- call `get_index` with `index_name=<the name>`
+- extract current value, previous close, change (absolute and %),
+  day high, day low, open
+
+Then output:
+
+### Market snapshot
+A Markdown table:
+
+| index | value | change | % | day high | day low |
+
+Sort by *percentage change descending* (best to worst).
+
+### One-line read
+2–3 sentences: whether the market is broadly green or red, whether
+INDIAVIX is elevated (a sign of stress), and which index is the
+outlier.
+
+If an index name is unknown, the tool will list the valid aliases —
+mention the typo and try the closest match.
+"""
+
+
+@mcp.prompt()
+def research_company(symbol: str, exchange: str = "NSE") -> str:
+    """Reusable prompt: deep company research, longer-form than analyze_stock."""
+    return f"""Do a deep-dive research brief on `{symbol}` ({exchange}) using the
+`indian-stock` MCP server.
+
+Workflow:
+
+1. `get_company_info` — profile, sector, industry, website
+2. `get_key_stats` — full fundamentals
+3. `get_stock_history` with period="1y", interval="1mo", limit=12 — 12-month view
+4. `get_stock_history` with period="5y", interval="1mo", limit=60 — long view
+5. `get_corporate_actions` with limit=20 — dividend history
+6. `get_stock_news` — up to 5 recent headlines
+
+Write the brief in this structure:
+
+## {symbol} — Research Brief
+
+### Business
+What does the company do? One paragraph from `longBusinessSummary`.
+
+### Fundamentals at a glance
+Table of: market cap, P/E trailing, P/E forward, P/B, EPS trailing,
+ROE, ROA, profit margin, debt/equity, current ratio, dividend yield,
+beta, 52-week high, 52-week low.
+
+### Valuation read
+2–3 sentences interpreting the P/E and P/B. Mention “expensive vs
+cheap” only if you can anchor to the 52-week range or to P/E forward
+vs trailing.
+
+### 12-month and 5-year views
+Two bullet blocks:
+- **1y**: trend description, high/low from the monthly data
+- **5y**: trend description, high/low
+
+### Dividend history
+Latest dividend, total all-time dividends from the actions table,
+any splits or capital gains events.
+
+### Recent headlines
+Up to 5 bullets with source.
+
+### What to watch
+2–3 bullets identifying items a reader should monitor (margin
+trends, dividend continuity, recent news theme).
+
+### Caveats
+Standard disclaimer: this is data from Yahoo Finance, may be delayed,
+not investment advice.
+
+Do not invent numbers.
+"""
+
+
+@mcp.prompt()
+def review_dividends(symbol: str, exchange: str = "NSE") -> str:
+    """Reusable prompt: dividend and corporate-actions review."""
+    return f"""Review the dividend and corporate-actions history for `{symbol}`
+({exchange}) using the `indian-stock` MCP server.
+
+Steps:
+
+1. `get_corporate_actions` with limit=50 (get the full recent history)
+2. `get_key_stats` — extract dividend yield, payout hint if present
+3. `get_stock_quote` — current price (to compute the current yield
+   cross-check if you want, but do not invent numbers)
+
+Output:
+
+### Dividend history
+- total dividends (all-time) — from the tool's total
+- last 5 dividend payments as a table: date, amount
+- if a yield is available from `get_key_stats`, report it
+
+### Other corporate actions
+List any splits or capital-gains events with date and value.
+
+### Notes
+- 2–3 sentences on dividend continuity (regular vs sparse)
+- note if no dividends found (say so explicitly)
+
+Rules:
+- Do not fabricate a yield if `get_key_stats` returned N/A.
+- If `get_corporate_actions` returns an empty DataFrame, say
+  "no corporate actions on record" and stop.
+"""
 
 
 # ════════════════════════════════════════════════════════════════

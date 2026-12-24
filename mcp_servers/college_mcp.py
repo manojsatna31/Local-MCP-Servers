@@ -10,17 +10,16 @@ import sys
 from pathlib import Path
 
 # ── Project root discovery: must run BEFORE any project-local import ──
-_SCRIPT      = Path(__file__).resolve()
-_PROJECT_ROOT = _SCRIPT.parent.parent          # .../Local-MCP-Severs
+_SCRIPT = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT.parent.parent  # .../Local-MCP-Severs
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
 # Now project-local imports are safe
-from logging_setup import get_logger
-
 # Third-party imports (order does not matter from here on)
-from dotenv import load_dotenv
 from fastmcp import FastMCP
+
+from logging_setup import get_logger
 
 mcp = FastMCP("College Info Server")
 
@@ -554,6 +553,11 @@ async def list_sources() -> list[dict]:
     return result
 
 
+# ════════════════════════════════════════════════════════════════
+# Resources
+# ════════════════════════════════════════════════════════════════
+
+
 @mcp.resource("datasources://overview")
 def sources_overview() -> str:
     """Format an overview of configured data sources for MCP clients."""
@@ -563,6 +567,270 @@ def sources_overview() -> str:
             f"- {s.id}: {s.description} ({s.db_type}, read_only={s.read_only})"
         )
     return "\n".join(lines)
+
+
+# --- full schema as Markdown --- #
+@mcp.resource("schema://college_db")
+async def college_db_schema() -> str:
+    """Full schema of the default college database, as Markdown.
+
+    An LLM reads this once to know which tables/columns exist and can
+    then craft accurate `read_query` calls without trial and error.
+    """
+    conn = await get_async_connection("college_main")
+    try:
+        tables = await conn.execute_fetchall(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        )
+        lines = ["# College DB schema", ""]
+        for t in tables:
+            tname = t["name"]
+            cols = await conn.execute_fetchall(f"PRAGMA table_info({tname})")
+            lines.append(f"## {tname}")
+            lines.append("")
+            lines.append("| column | type | not null | pk |")
+            lines.append("| --- | --- | --- | --- |")
+            for c in cols:
+                lines.append(
+                    f"| {c['name']} | {c['type']} | "
+                    f"{'yes' if c['notnull'] else 'no'} | "
+                    f"{'yes' if c['pk'] else 'no'} |"
+                )
+            lines.append("")
+        return "\n".join(lines)
+    finally:
+        await conn.close()
+
+
+# --- schema for one table (templated) --- #
+@mcp.resource("schema://table/{table_name}")
+async def table_schema(table_name: str) -> str:
+    """Schema of a single table, as Markdown. URI: schema://table/students"""
+    conn = await get_async_connection("college_main")
+    try:
+        exists = await conn.execute_fetchall(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+            (table_name,),
+        )
+        if not exists:
+            return f"# Table not found: {table_name}"
+        cols = await conn.execute_fetchall(f"PRAGMA table_info({table_name})")
+        lines = [
+            f"# Table: {table_name}",
+            "",
+            "| column | type | not null | default | pk |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for c in cols:
+            lines.append(
+                f"| {c['name']} | {c['type']} | "
+                f"{'yes' if c['notnull'] else 'no'} | "
+                f"{c['dflt_value'] or ''} | "
+                f"{'yes' if c['pk'] else 'no'} |"
+            )
+        return "\n".join(lines)
+    finally:
+        await conn.close()
+
+
+# --- row counts / stats --- #
+@mcp.resource("stats://college_db")
+async def college_db_stats() -> str:
+    """Row counts for every table — useful as a quick sanity check."""
+    conn = await get_async_connection("college_main")
+    try:
+        tables = await conn.execute_fetchall(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        )
+        lines = ["# College DB row counts", ""]
+        for t in tables:
+            tname = t["name"]
+            cursor = await conn.execute(f"SELECT COUNT(*) AS n FROM {tname}")
+            n = await cursor.fetchone()
+            lines.append(f"- **{tname}**: {n['n'] if n is not None else 0} rows")
+        return "\n".join(lines)
+    finally:
+        await conn.close()
+
+
+# --- complete tool catalog (static) --- #
+@mcp.resource("catalog://tools")
+def tool_catalog() -> str:
+    """List of every tool on this server with arguments and purpose."""
+    return """# College Info MCP — tools
+
+| Tool | Purpose | Required | Optional |
+| --- | --- | --- | --- |
+| list_colleges | Filter colleges | — | city, college_type, limit, source |
+| student_profile | Student + fee + academic summary | student_id | source |
+| search_students | Search students | — | name_like, college_id, course, status, limit, source |
+| fee_defaulters | Outstanding fee ≥ threshold | — | min_outstanding, limit, source |
+| college_summary | Per-college totals | college_id | source |
+| list_tables | Available tables | — | source |
+| describe_table | Columns & constraints | table_name | source |
+| read_query | Bounded SELECT | sql | limit, source |
+| list_sources | Configured data sources | — | — |
+
+Notes:
+- read_query accepts SELECT only, capped by COLLEGE_MAX_ROWS.
+- All tools accept source=college_main (the only source today).
+"""
+
+
+# --- list of all colleges --- #
+@mcp.resource("colleges://all")
+async def all_colleges() -> str:
+    """Full list of colleges, as a Markdown table."""
+    conn = await get_async_connection("college_main")
+    try:
+        rows = await conn.execute_fetchall(
+            """SELECT college_id, college_name, city, state, college_type,
+                      total_students_registered
+               FROM colleges ORDER BY college_name"""
+        )
+        lines = [
+            "# Colleges",
+            "",
+            "| id | name | city | state | type | students |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+        for r in rows:
+            lines.append(
+                f"| {r['college_id']} | {r['college_name']} | {r['city']} | "
+                f"{r['state']} | {r['college_type'] or ''} | "
+                f"{r['total_students_registered'] or 0} |"
+            )
+        return "\n".join(lines)
+    finally:
+        await conn.close()
+
+
+# ════════════════════════════════════════════════════════════════
+# Prompts
+# ════════════════════════════════════════════════════════════════
+
+
+@mcp.prompt()
+def find_colleges(city: str = "", college_type: str = "") -> str:
+    """Reusable prompt: guide a user to colleges matching a filter.
+
+    :param city: optional city filter
+    :param college_type: optional college type (Engineering, Arts, …)
+    """
+    where = []
+    if city:
+        where.append(f"in **{city}**")
+    if college_type:
+        where.append(f"of type **{college_type}**")
+    qualifier = " ".join(where) or "of any type anywhere in the dataset"
+
+    return f"""You are helping a user find colleges {qualifier}.
+
+Use the `college-info` MCP server. Work like this:
+
+1. Call `list_colleges` with the appropriate filters (city / college_type / limit).
+2. If the result is empty, try a looser filter (e.g. drop city) and say so.
+3. For each of the top 3 results, call `college_summary` to get
+   actual student/faculty/staff counts, department count, and fee totals.
+4. Present a Markdown table sorted by student count (descending), with
+   columns: id, name, city, state, type, students, faculty, departments,
+   total fees collected, total outstanding.
+
+Do not invent numbers. If a tool returns an error, report it verbatim and stop.
+"""
+
+
+@mcp.prompt()
+def analyze_student(student_id: str) -> str:
+    """Reusable prompt: deep-dive one student's academic and fee status."""
+    return f"""Analyze student `{student_id}` using the `college-info` MCP server.
+
+Steps:
+
+1. Call `student_profile` with student_id=`{student_id}`.
+2. Call `search_students` with the same id (name_like) to cross-check
+   identity fields. If the two disagree, report the discrepancy.
+3. Call `read_query` to pull that student's most recent 5 exam results:
+
+   SELECT * FROM university_results
+   WHERE student_id = '{student_id}'
+   ORDER BY 1 DESC LIMIT 5
+
+4. Summarize as:
+
+   ### Academic
+   - current semester, course, status
+   - failed subjects, avg percentage, ineligible subjects
+   - 1–2 sentence interpretation (e.g. “consistent B-grade profile”)
+
+   ### Fees
+   - total course fee, scholarship, paid, outstanding, payment status
+   - is outstanding > 0 and status in (Partial, Pending)? Flag as “at risk”.
+
+   ### Recommendation
+   - one actionable next step (e.g. “schedule a fee review”)
+
+Never fabricate values; every number must come from a tool call.
+"""
+
+
+@mcp.prompt()
+def audit_fee_defaulters(min_outstanding: int = 20000, limit: int = 20) -> str:
+    """Reusable prompt: structured fee-defaulters audit."""
+    return f"""Produce a fee-defaulters audit from the `college-info` server.
+
+1. Call `fee_defaulters` with `min_outstanding={min_outstanding}`, `limit={limit}`.
+2. For each returned student, call `college_summary` for their college to
+   get the *college-level* context (total outstanding across the college).
+3. Present:
+
+   ### Top defaulters (outstanding ≥ ₹{min_outstanding:,})
+   A Markdown table with columns: student_id, name, college, course,
+   outstanding, status, last payment date. Sort by outstanding descending.
+
+   ### Concentration by college
+   A second table: college → number of defaulters → sum of outstanding.
+
+   ### Observations
+   3–5 bullet points: which colleges dominate, how many have no
+   last_payment_date, any unusually large individual balances.
+
+4. If `fee_defaulters` returns zero rows, say so explicitly and suggest
+   lowering `min_outstanding`.
+"""
+
+
+@mcp.prompt()
+def compare_colleges(college_a: str, college_b: str) -> str:
+    """Reusable prompt: side-by-side comparison of two colleges."""
+    return f"""Compare colleges `{college_a}` and `{college_b}` using the `college-info` MCP server.
+
+Steps:
+
+1. Call `college_summary` for each college.
+2. Call `list_colleges` with the matching name to confirm identity.
+3. Present a single Markdown table:
+
+   | metric | {college_a} | {college_b} |
+   | --- | --- | --- |
+   | name | … | … |
+   | city / state | … | … |
+   | students | … | … |
+   | faculty | … | … |
+   | staff | … | … |
+   | departments | … | … |
+   | total fees collected | … | … |
+   | total outstanding | … | … |
+
+4. Then add a short *Verdict* (2–3 sentences): which is larger, which has
+   more outstanding fee pressure, and any other notable difference the
+   data supports.
+
+If either college is not found, name the missing one and stop — do not
+substitute a different college.
+"""
 
 
 # ════════════════════════════════════════════════════════════════
