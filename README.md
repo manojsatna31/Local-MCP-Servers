@@ -8,7 +8,7 @@
 ![Platform](https://img.shields.io/badge/Testing_Tool-MCP_Inspector%7C%20mcphost-blue)
 
 ---
-![Local MCP Srver](/asserts/Local-MCP-Server.png)
+![Architecture diagram showing FastMCP Indian Stock Market and College SQLite servers connected to Ollama and MCP Inspector](/asserts/Local-MCP-Server.png)
 ---
 
 
