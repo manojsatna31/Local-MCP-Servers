@@ -8,11 +8,11 @@
 ![Platform](https://img.shields.io/badge/Testing_Tool-MCP_Inspector%7C%20mcphost-blue)
 
 ---
-![Architecture diagram showing FastMCP Indian Stock Market, College SQLite, and India Pincode servers connected to Ollama and MCP Inspector](/asserts/Local-MCP-Server.png)
+![Architecture diagram showing FastMCP Indian Stock Market, College SQLite, and India Pincode servers connected to Ollama and MCP Inspector](/asserts/Local-MCP-Servers-Infographic.png)
 ---
 
 
-Three independent, Python-based **Model Context Protocol (MCP)** servers that
+>Three independent, Python-based **Model Context Protocol (MCP)** servers that
 expose real capabilities to any MCP-compatible client (MCP Inspector,
 `mcphost`, Claude Desktop, custom agents):
 
