@@ -1,0 +1,23 @@
+services:
+  version: '3.8'
+  services:
+    ollama:
+      image: ollama/ollama:latest
+      volumes:
+        - ollama_data:/root/.ollama
+      ports:
+        - "11434:11434"
+
+    mcp-bridge:
+      image: ghcr.io/jonigl/ollama-mcp-bridge:latest
+      ports:
+        - "8000:8000"
+      volumes:
+        - ./mcp-config.json:/app/mcp-config.json
+      environment:
+        - OLLAMA_PROXY_TIMEOUT=120
+      depends_on:
+        - ollama
+
+  volumes:
+    ollama_data:

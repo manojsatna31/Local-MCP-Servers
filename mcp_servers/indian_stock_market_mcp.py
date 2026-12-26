@@ -9,9 +9,10 @@ Every tool returns a `ToolResult` with:
 
 Resources and prompts are unchanged from the previous version.
 """
-import math
+
 import asyncio
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -71,12 +72,13 @@ else:
         "NIFTY": "^NSEI",
     }
 
-logger.info("INDEX_TICKERS loaded: %d entries", len(INDEX_TICKERS))
+# logger.info("INDEX_TICKERS loaded: %d entries", len(INDEX_TICKERS))
 
 
 # ════════════════════════════════════════════════════════════════
 # Helpers
 # ════════════════════════════════════════════════════════════════
+
 
 def _finite(v):
     """Return a finite float, or None if v is None, NaN, Inf, or non-numeric.
@@ -108,6 +110,7 @@ def _require(*fields_with_names):
         if val is None:
             return name
     return None
+
 
 def get_ticker(symbol: str, exchange: str = "NSE") -> str:
     """Convert symbol + exchange to a yfinance ticker."""
@@ -162,6 +165,7 @@ async def get_stock_quote(symbol: str, exchange: str = "NSE") -> ToolResult:
         extra={"symbol": symbol, "exchange": exchange, "ticker": ticker_symbol},
     )
     try:
+
         def _work():
             ticker = yf.Ticker(ticker_symbol)
             hist = ticker.history(period="5d")
@@ -258,11 +262,11 @@ async def get_stock_quote(symbol: str, exchange: str = "NSE") -> ToolResult:
 
 @mcp.tool()
 async def get_stock_history(
-        symbol: str,
-        period: str = "1mo",
-        interval: str = "1d",
-        limit: int = 30,
-        exchange: str = "NSE",
+    symbol: str,
+    period: str = "1mo",
+    interval: str = "1d",
+    limit: int = 30,
+    exchange: str = "NSE",
 ) -> ToolResult:
     """
     Get historical OHLCV data for an Indian stock.
@@ -285,6 +289,7 @@ async def get_stock_history(
         },
     )
     try:
+
         def _work():
             return yf.Ticker(ticker_symbol).history(period=period, interval=interval)
 
@@ -351,6 +356,7 @@ async def get_stock_news(symbol: str, exchange: str = "NSE") -> ToolResult:
         extra={"symbol": symbol, "exchange": exchange},
     )
     try:
+
         def _work():
             return yf.Ticker(ticker_symbol).news
 
@@ -408,6 +414,7 @@ async def get_company_info(symbol: str, exchange: str = "NSE") -> ToolResult:
         extra={"symbol": symbol, "exchange": exchange, "ticker": ticker_symbol},
     )
     try:
+
         def _work():
             return yf.Ticker(ticker_symbol).info
 
@@ -480,6 +487,7 @@ async def get_index(index_name: str) -> ToolResult:
         extra={"index_name": index_name, "ticker": ticker_symbol},
     )
     try:
+
         def _work():
             return yf.Ticker(ticker_symbol).history(period="5d")
 
@@ -521,7 +529,6 @@ async def get_index(index_name: str) -> ToolResult:
                 f"**Incomplete data for index {index_name} ({ticker_symbol})** "
                 f"(missing: {bad}). Market may be closed."
             )
-
 
         change = current - prev_close
         change_pct = (change / prev_close) * 100 if prev_close else 0.0
@@ -568,6 +575,7 @@ async def get_key_stats(symbol: str, exchange: str = "NSE") -> ToolResult:
         extra={"symbol": symbol, "exchange": exchange, "ticker": ticker_symbol},
     )
     try:
+
         def _work():
             return yf.Ticker(ticker_symbol).info
 
@@ -619,7 +627,7 @@ async def get_key_stats(symbol: str, exchange: str = "NSE") -> ToolResult:
 
 @mcp.tool()
 async def get_corporate_actions(
-        symbol: str, limit: int = 10, exchange: str = "NSE"
+    symbol: str, limit: int = 10, exchange: str = "NSE"
 ) -> ToolResult:
     """
     Get dividend, stock split, and capital gains history (corporate actions).
@@ -639,6 +647,7 @@ async def get_corporate_actions(
         },
     )
     try:
+
         def _work():
             return yf.Ticker(ticker_symbol).actions
 
@@ -655,7 +664,9 @@ async def get_corporate_actions(
                 extra={"symbol": symbol, "exchange": exchange},
             )
             return ToolResult(
-                content=[TextContent(type="text", text=render_corporate_actions(result))],
+                content=[
+                    TextContent(type="text", text=render_corporate_actions(result))
+                ],
                 structured_content=result.model_dump(mode="json"),
             )
 
@@ -674,11 +685,14 @@ async def get_corporate_actions(
                 )
             )
 
-        total_div = _finite(
-            float(actions["Dividends"].sum())
-            if "Dividends" in actions.columns
-            else 0.0
-        ) or 0.0
+        total_div = (
+            _finite(
+                float(actions["Dividends"].sum())
+                if "Dividends" in actions.columns
+                else 0.0
+            )
+            or 0.0
+        )
 
         ca = CorporateActions(
             symbol=symbol.upper(),

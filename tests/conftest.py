@@ -196,6 +196,8 @@ def _tool_funcs(server_module):
         "fee_defaulters",
         "college_summary",
         "list_sources",
+        # pincode server  ← NEW
+        "search_pincode_directory",
     ]
     return {
         name: getattr(server_module, name)
@@ -314,3 +316,66 @@ def fake_yfinance(stock_server, monkeypatch):
 
     monkeypatch.setattr(stock_server.yf, "Ticker", FakeTicker)
     return FakeTicker
+
+# ════════════════════════════════════════════════════════════════
+# Pincode server fixtures — deterministic test dataset
+# ════════════════════════════════════════════════════════════════
+
+# Small, deterministic dataset — 5 records, 3 distinct pincodes,
+# 2 states (TELANGANA × 3, MAHARASHTRA × 2), 2 districts.
+_PINCODE_TEST_CSV = """circlename,regionname,divisionname,officename,pincode,officetype,delivery,district,statename,latitude,longitude
+Telangana Circle,Hyderabad Region,Adilabad Division,Kothimir B.O,504273,BO,Delivery,ADILABAD,TELANGANA,19.45,78.53
+Telangana Circle,Hyderabad Region,Adilabad Division,Adilabad H.O,504001,HO,Delivery,ADILABAD,TELANGANA,19.68,78.53
+Telangana Circle,Hyderabad Region,Adilabad Division,Adilabad B.O,504001,BO,Non-Delivery,ADILABAD,TELANGANA,19.68,78.53
+Maharashtra Circle,Mumbai Region,Thane Division,Thane H.O,400601,HO,Delivery,THANE,MAHARASHTRA,19.22,72.98
+Maharashtra Circle,Mumbai Region,Thane Division,Thane B.O,400601,BO,Delivery,THANE,MAHARASHTRA,19.22,72.98
+"""
+
+
+@pytest.fixture
+def pincode_server(tmp_path, monkeypatch):
+    """Provide the pincode server module with a deterministic test dataset.
+
+    The ``india_pincode_directory_mcp`` module loads its real CSV at import
+    time, so that file must exist for the module to import. This fixture:
+
+    1. Checks the real CSV exists (skips the test if not — CI without the
+       dataset will skip cleanly rather than fail at import).
+    2. Writes a small deterministic CSV into ``tmp_path``.
+    3. Imports the module.
+    4. Replaces ``server.con`` (the DuckDB connection) with a fresh one
+       loaded from the temp CSV.
+
+    Result: resource and prompt handlers see only the 5 test records,
+    regardless of what the real CSV contains.
+    """
+    from pathlib import Path
+
+    real_csv = (
+            Path(__file__).resolve().parent.parent
+            / "data"
+            / "india_pincode_directory_DEC_2026.csv"
+    )
+    if not real_csv.exists():
+        pytest.skip(f"Pincode CSV not found at {real_csv}")
+
+    csv_path = tmp_path / "pincode_test.csv"
+    csv_path.write_text(_PINCODE_TEST_CSV, encoding="utf-8")
+
+    from mcp_servers import india_pincode_directory_mcp as server
+
+    import duckdb
+
+    test_con = duckdb.connect(":memory:")
+    test_con.execute(
+        f"CREATE TABLE directory AS SELECT * FROM "
+        f"read_csv_auto('{csv_path}', all_varchar=True)"
+    )
+    monkeypatch.setattr(server, "con", test_con)
+    return server
+
+
+@pytest.fixture
+def pincode_tools(pincode_server):
+    """Dict of {tool_name: raw_fn} for the pincode server."""
+    return _tool_funcs(pincode_server)

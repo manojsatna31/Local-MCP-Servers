@@ -1,0 +1,10 @@
+[run]
+source = src
+omit =
+    */tests/*
+    */test_*.py
+    *_test.py
+    */__init__.py
+
+[report]
+skip_empty = true

@@ -852,4 +852,5 @@ If either college is not found, name the missing one and stop.
 # ════════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":
+    logger.info("Starting Indian College Directory MCP server")
     mcp.run()
