@@ -9,6 +9,11 @@
       "command": "python",
       "args": ["mcp_servers\\indian_stock_market_mcp.py"],
       "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs"
+    },
+    "indian-pincode": {
+      "command": "python",
+      "args": ["mcp_servers\\india_pincode_directory_mcp.py"],
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs"
     }
   }
 }

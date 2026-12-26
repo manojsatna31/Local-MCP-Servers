@@ -18,6 +18,14 @@
       ],
       "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs",
       "type": "stdio"
+    },
+    "indian-Pincode": {
+      "command": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\.venv\\Scripts\\python.exe",
+      "args": [
+        "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\mcp_servers\\india_pincode_directory_mcp.py"
+      ],
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs",
+      "type": "stdio"
     }
   }
 }

@@ -1,4 +1,4 @@
-# Local MCP Servers — Indian Market Intelligence & College Data
+# Local MCP Servers — Indian Market Intelligence, College & Pincode Data
 
 ![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![FastMCP](https://img.shields.io/badge/FastMCP-4.x-6E56CF)
@@ -8,11 +8,11 @@
 ![Platform](https://img.shields.io/badge/Testing_Tool-MCP_Inspector%7C%20mcphost-blue)
 
 ---
-![Architecture diagram showing FastMCP Indian Stock Market and College SQLite servers connected to Ollama and MCP Inspector](/asserts/Local-MCP-Server.png)
+![Architecture diagram showing FastMCP Indian Stock Market, College SQLite, and India Pincode servers connected to Ollama and MCP Inspector](/asserts/Local-MCP-Server.png)
 ---
 
 
-Two independent, Python-based **Model Context Protocol (MCP)** servers that
+Three independent, Python-based **Model Context Protocol (MCP)** servers that
 expose real capabilities to any MCP-compatible client (MCP Inspector,
 `mcphost`, Claude Desktop, custom agents):
 
@@ -20,19 +20,20 @@ expose real capabilities to any MCP-compatible client (MCP Inspector,
 | --- | --- | --- |
 | **`indian-stock`** | Live quotes, historical OHLCV, company profiles, key stats, news, corporate actions, NSE/BSE indices | Yahoo Finance via `yfinance` |
 | **`college-info`** | College & student discovery, fee summaries, schema introspection, bounded read-only SQL | Local SQLite (`college_university.db`) |
+| **`indian-pincode`** | Search the India Pincode Directory by PIN, post office, district, region, circle, or state | Local CSV loaded into in-memory DuckDB |
 
 **At a glance**
 
 | | |
 | --- | --- |
-| Tools | **16** (7 stock + 9 college) |
-| Resources | **11** (5 stock + 6 college) |
-| Prompts | **8** (4 stock + 4 college) |
+| Tools | **17** (7 stock + 9 college + 1 pincode) |
+| Resources | **17** (5 stock + 6 college + 6 pincode — `catalog://tools` shared by stock & college) |
+| Prompts | **13** (4 stock + 4 college + 5 pincode) |
 | Result shape | **`ToolResult`** — markdown in `content`, typed JSON in `structured_content` |
 | Transports | `stdio` (one process per server) |
 
 ---
-> **MCP Inspector integration**: a convenient way to start both servers, inspect their tool catalogs, execute calls, and review responses.
+> **MCP Inspector integration**: a convenient way to start all three servers, inspect their tool catalogs, execute calls, and review responses.
 
 ![Local MCP Srver Test](/asserts/Local-MCP-Server-Test.png)
 
@@ -60,7 +61,7 @@ expose real capabilities to any MCP-compatible client (MCP Inspector,
 
 ## 1. What's in the box
 
-- **Two FastMCP servers** running as separate `stdio` subprocesses.
+- **Three FastMCP servers** running as separate `stdio` subprocesses.
 - **The best-practice MCP result shape:** every tool returns a `ToolResult`
   carrying both human-readable **markdown** and machine-readable **typed JSON**.
   LLM clients read the markdown; dashboards and programmatic consumers read the
@@ -68,14 +69,17 @@ expose real capabilities to any MCP-compatible client (MCP Inspector,
 - **Shared Pydantic models** in `model/` — reused by the server, the
   renderers, and (optionally) your own downstream code.
 - **A working client layer** (`mcp_client.py` + `mcp_manager.py`) that spawns
-  both servers, discovers tools, resources and prompts, and dispatches calls by
+  all servers, discovers tools, resources and prompts, and dispatches calls by
   name.
-- **A ready-to-use catalog** (`mcp_servers/mcp.json`) for MCP Inspector and any
-  client that reads the standard `mcpServers` config format.
+- **A ready-to-use catalog** (`mcp_servers/mcp.json`, `mcp_servers/ollama_mcp.json`)
+  for MCP Inspector and any client that reads the standard `mcpServers` config
+  format.
 - **Centralised, stdio-safe logging** — logs go to **stderr** so they never
   corrupt the JSON-RPC channel.
 - **Read-only safeguards** on the college DB: `PRAGMA query_only = ON`,
   `SELECT`-only validation, and a hard row cap.
+- **In-memory DuckDB** on the pincode server — the CSV is loaded once at
+  startup for millisecond query speeds.
 
 ---
 
@@ -87,19 +91,19 @@ expose real capabilities to any MCP-compatible client (MCP Inspector,
                             │
                      MCP  (JSON-RPC over stdio)
                             │
-        ┌───────────────────┴───────────────────┐
-        │                                       │
-    indian-stock                             college-info
-    (FastMCP, stdio)                         (FastMCP, stdio)
-        │                                       │
-   yfinance                            aiosqlite  (query-only)
-        │                                       │
-   Yahoo Finance                     college_university.db
-     (network)                            (local disk)
+        ┌───────────────────┼───────────────────┐
+        │                   │                   │
+    indian-stock       college-info       indian-pincode
+    (FastMCP, stdio)   (FastMCP, stdio)   (FastMCP, stdio)
+        │                   │                   │
+   yfinance         aiosqlite (query-only)   DuckDB (in-memory)
+        │                   │                   │
+   Yahoo Finance   college_university.db    india_pincode_directory.csv
+     (network)          (local disk)           (local CSV)
 ```
 
 Each server is an **independent Python process**. Killing one does not affect
-the other. Every child is launched with `sys.executable` (the same venv
+the others. Every child is launched with `sys.executable` (the same venv
 interpreter as the client) when invoked programmatically, or with `"python"`
 from the activated venv when launched via `mcp.json`.
 
@@ -107,7 +111,7 @@ from the activated venv when launched via `mcp.json`.
 
 1. Client spawns the server process (e.g. `python mcp_servers/college_mcp.py`).
 2. Server completes `initialize` handshake over stdout (pure JSON-RPC).
-3. Client calls `tools/list` → server returns its catalog (16 tools total).
+3. Client calls `tools/list` → server returns its catalog (17 tools total).
 4. Client calls `tools/call` with a tool name and JSON arguments.
 5. Server validates, executes, and returns a `ToolResult` — markdown plus
    structured content.
@@ -118,7 +122,7 @@ from the activated venv when launched via `mcp.json`.
 
 ## 3. The `ToolResult` contract
 
-Every tool on both servers returns FastMCP's `ToolResult`:
+Every tool on all three servers returns FastMCP's `ToolResult`:
 
 ```python
 ToolResult(
@@ -186,8 +190,8 @@ readable markdown error (`**Unknown index 'FOO'.** …`) and **no**
 | `stocks://sample_symbols` | Well-known NSE symbols to bootstrap |
 | `catalog://tools` | Tool catalog (shared URI namespace with college server) |
 
-*(Six entries above because `catalog://tools` is exposed by both servers —
-the URI is the same, the content differs. See §4.2.)*
+*(Six entries above because `catalog://tools` is exposed by both servers — the
+URI is the same, the content differs. See §4.2.)*
 
 **Prompts (4)**
 
@@ -267,6 +271,61 @@ results, instead of being coerced to `0.0`. The old `0.0` was misleading
 
 ---
 
+### 4.3 `indian-pincode`
+
+| Property | Value |
+| --- | --- |
+| Entry point | `mcp_servers/india_pincode_directory_mcp.py` |
+| Models | `model/pincode_model.py` |
+| Storage | DuckDB (in-memory) |
+| Source | `data/india_pincode_directory_DEC_2026.csv` |
+| Load strategy | CSV read once at startup into `CREATE TABLE directory` |
+| Concurrency | Synchronous (DuckDB in-memory queries are ms-fast) |
+
+> **Note:** the pincode server uses **synchronous tools** (unlike stock/college,
+> which are async). DuckDB in-memory queries are sub-millisecond, so the event
+> loop is not blocked in practice. If you swap in a network-backed source later,
+> convert to `async` and wrap the call in `asyncio.to_thread`.
+
+**Tools (1)** — returns `ToolResult`
+
+| Tool | Purpose | Required | Optional |
+| --- | --- | --- | --- |
+| `search_pincode_directory` | Search by PIN, post office name, district, division, region, circle, or state. Ranked: exact district → exact office → substring; ties broken by ascending PIN. | `query` | `limit` (default 10, max 25) |
+
+**Resources (6)** — return **JSON** strings (unlike stock/college, which return markdown)
+
+| URI | Purpose |
+| --- | --- |
+| `pincode://stats` | Total records, distinct PINs, states, column list |
+| `pincode://schema` | Column reference + search guidance |
+| `pincode://sample` | First 5 directory rows |
+| `pincode://states` | Every state with record count (desc) |
+| `pincode://state/{statename}` | District breakdown for one state |
+| `pincode://pincode/{code}` | All post offices for one 6-digit PIN |
+
+**Prompts (5)**
+
+| Prompt | Args | Use |
+| --- | --- | --- |
+| `lookup_pincode_prompt` | `pincode` | Resolve a PIN, report state/district/offices |
+| `find_post_offices_prompt` | `district`, `state?` | Group district offices by delivery type |
+| `state_overview_prompt` | `state` | State network overview — top districts, totals |
+| `pincode_validation_prompt` | `codes` (CSV) | Validate multiple PINs, return status table |
+| `nearby_analysis_prompt` | `pincode`, `radius_note?` | Coordinate-safe nearby analysis |
+
+**Data-safety note:** the CSV is loaded with `all_varchar=True` — PIN codes
+keep leading zeroes and values like `"NA"` are not misread as nulls. If the
+CSV file is missing, the server raises `FileNotFoundError` at startup rather
+than serving half-initialized results.
+
+**Ranking logic:** the SQL query computes a `_relevance` column (0 = exact
+district match, 8 = fallback). Rows are ordered by `_relevance, pincode`. The
+`_relevance` column is dropped before constructing `PincodeRecord`, so it
+never leaks into `structured_content`.
+
+---
+
 ## 5. Technology stack
 
 | Layer | Choice | Why |
@@ -274,7 +333,8 @@ results, instead of being coerced to `0.0`. The old `0.0` was misleading
 | Language | Python 3.10+ | `asyncio`, `match`, modern type hints |
 | MCP framework | **FastMCP 2.x** | Terse decorators, `ToolResult`, stdio transport, pydantic-friendly |
 | Market data | `yfinance` | Free NSE/BSE access without API keys |
-| Async DB | `aiosqlite` | Non-blocking SQLite on the event loop |
+| Async DB (college) | `aiosqlite` | Non-blocking SQLite on the event loop |
+| In-memory DB (pincode) | `duckdb` | Fast analytical SQL over CSV; ms-latency per query |
 | Validation | `pydantic` v2 | `model_dump(mode="json")` gives safe JSON; `_SafeModel` base adds NaN/bytes stripping |
 | Config | `python-dotenv` | Per-process env vars from `.env` |
 | Client | `fastmcp.Client` + `StdioTransport` | One transport per server, `sys.executable` for venv parity |
@@ -287,36 +347,43 @@ results, instead of being coerced to `0.0`. The old `0.0` was misleading
 ```
 Local-MCP-Severs/
 ├── mcp_servers/
-│   ├── indian_stock_market_mcp.py    # Stock MCP server (7 tools)
-│   ├── college_mcp.py                # College MCP server (9 tools)
-│   ├── mcp.json                      # Catalog — "python" from PATH (Inspector, dev)
-│   └── ollama_mcp.json               # Catalog — venv interpreter, absolute paths (mcphost, launchers)                   # Catalog for Inspector & other clients
+│   ├── indian_stock_market_mcp.py     # Stock MCP server (7 tools)
+│   ├── college_mcp.py                 # College MCP server (9 tools)
+│   ├── india_pincode_directory_mcp.py # Pincode MCP server (1 tool)
+│   ├── mcp.json                       # Catalog — "python" from PATH (Inspector, dev)
+│   └── ollama_mcp.json                # Catalog — venv interpreter, absolute paths (mcphost, launchers)
 ├── model/
 │   ├── __init__.py
-│   ├── stock_models.py               # 10 Pydantic models + 7 markdown renderers
-│   └── college_models.py             # 14 Pydantic models + 9 markdown renderers
+│   ├── stock_models.py                # 10 Pydantic models + 7 markdown renderers
+│   ├── college_models.py              # 14 Pydantic models + 9 markdown renderers
+│   └── pincode_model.py               # PincodeRecord
+├── data/
+│   └── india_pincode_directory_DEC_2026.csv
 ├── Database-setup/
-│   ├── college_csv_data/             # CSVs
-│   ├── load_and_query.py             # Loader
+│   ├── college_csv_data/              # CSVs
+│   ├── load_and_query.py              # Loader
 │   └── README.md
 ├── tests/
 │   ├── __init__.py
-│   ├── conftest.py               # fixtures: temp SQLite DB, fake yfinance
-│   ├── test_stock_models.py      # pure models + renderers (no I/O)
-│   ├── test_college_models.py    # pure models + renderers (no I/O)
-│   ├── test_stock_server.py      # yfinance mocked, 7 tools
-│   ├── test_college_server.py    # temp SQLite, 9 tools
-│   └── test_integration.py       # spawns both servers, checks counts (slower)
+│   ├── conftest.py                    # fixtures: temp SQLite DB, fake yfinance, temp pincode CSV
+│   ├── test_stock_models.py           # pure models + renderers (no I/O)
+│   ├── test_college_models.py         # pure models + renderers (no I/O)
+│   ├── test_stock_server.py           # yfinance mocked, 7 tools
+│   ├── test_college_server.py         # temp SQLite, 9 tools
+│   ├── test_pincode_server.py         # temp CSV, 1 tool
+│   ├── test_resources.py              # all 17 resources
+│   ├── test_prompts.py                # all 13 prompts
+│   └── test_integration.py            # spawns all servers, checks counts (slower)
 ├── college_db/
-│   └── college_university.db         # Generated SQLite
-├── logging_setup.py                  # Shared logging (stderr-safe)
-├── mcp_client.py                     # StdioTransport wrapper
-├── mcp_manager.py                    # Tool / resource / prompt registries
-├── registry_demo.py                  # End-to-end demo runner
+│   └── college_university.db          # Generated SQLite
+├── logging_setup.py                   # Shared logging (stderr-safe)
+├── mcp_client.py                      # StdioTransport wrapper
+├── mcp_manager.py                     # Tool / resource / prompt registries
+├── registry_demo.py                   # End-to-end demo runner
 ├── requirements.txt
-├── .env                              # Local env (do not commit)
-├── README.md                         # ← this file
-└── SETUP.md                          # Detailed setup guide
+├── .env                               # Local env (do not commit)
+├── README.md                          # ← this file
+└── SETUP.md                           # Detailed setup guide
 ```
 
 ---
@@ -335,13 +402,16 @@ python -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 
-# 3. Load the college database
+# 3. Load the college database (SQLite)
 python Database-setup/load_and_query.py --load
 
-# 4. Run the end-to-end demo
+# 4. Confirm the pincode CSV is present
+Test-Path .\data\india_pincode_directory_DEC_2026.csv   # → True
+
+# 5. Run the end-to-end demo
 python .\registry_demo.py
 
-# 5. Or launch the MCP Inspector
+# 6. Or launch the MCP Inspector
 npx @modelcontextprotocol/inspector --catalog "D:\Tech-Work\AI-Tech\Local-MCP-Severs\mcp_servers\mcp.json"
 ```
 
@@ -359,8 +429,13 @@ All configuration is via environment variables (`.env` in the project root).
 | `COLLEGE_DB_PATH` | `college_db/college_university.db` | college | Relative paths resolve against **process CWD**; `mcp.json` sets `cwd` explicitly (see §11) |
 | `COLLEGE_MAX_ROWS` | `200` | college | Hard upper bound on `read_query` |
 | `INDEX_TICKERS` | built-in defaults | stock | **Single-line JSON object**; see below |
-| `LOG_LEVEL` | `INFO` | both | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
-| `LOG_FILE` | `logs/mcp-servers.log` | both | Relative → resolved from **project root** |
+| `LOG_LEVEL` | `INFO` | all | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `LOG_FILE` | `logs/mcp-servers.log` | all | Relative → resolved from **project root** |
+
+**Pincode CSV path:** fixed at `data/india_pincode_directory_DEC_2026.csv`
+(relative to `PROJECT_ROOT`, resolved via `__file__`). No env var — the path is
+baked into the server. To use a different file, edit `CSV_PATH` at the top of
+`mcp_servers/india_pincode_directory_mcp.py`.
 
 ### `INDEX_TICKERS` format
 
@@ -394,8 +469,8 @@ root with `.venv` active:
 npx @modelcontextprotocol/inspector --catalog "D:\Tech-Work\AI-Tech\Local-MCP-Severs\mcp_servers\mcp.json"
 ```
 
-Open the printed URL. In the **Servers** view you should see **`college-info`**
-and **`indian-stock`**. Click each → **Connected**.
+Open the printed URL. In the **Servers** view you should see **`college-info`**,
+**`indian-stock`**, and **`indian-pincode`**. Click each → **Connected**.
 
 ### 9.1 Tool tests — stock server
 
@@ -427,7 +502,24 @@ For every call below, the **Results** tab shows the markdown block and the
 | C9 | `list_sources` | `{}` | `## Configured Data Sources (1)` + table | `{"count":1,"sources":[{"id":"college_main","read_only":true}]}` |
 | C10 | `student_profile` | `{"student_id":"<an-id-from-C8>"}` | 3 sections: **Identity**, **Academic**, **Fees** | `{"student_id":…,"student_name":…,"payment_status":…,"outstanding_pending_fee":…}` |
 
-### 9.3 Error-path tests — every one should return markdown, not crash
+### 9.3 Tool tests — pincode server
+
+The pincode server returns **JSON** from resources, and **markdown table +
+structured records** from its single tool.
+
+| # | Tool | Arguments | Expected in Results | Expected in Structured Output |
+| --- | --- | --- | --- | --- |
+| P1 | `search_pincode_directory` | `{"query":"504273","limit":10}` | `Found N post office(s) across M pincode(s) in <district>, <state>:` + Markdown table (Pincode / Post Offices / Type / Delivery) | `{"query":"504273","count":N,"records":[{"pincode":"504273","officename":…,"district":…,"statename":…}]}` |
+| P2 | `search_pincode_directory` | `{"query":"Thane","limit":5}` | `Found N post office(s)…` + table | `{"query":"Thane","count":N,"records":[…]}` |
+| P3 | `search_pincode_directory` | `{"query":"Telangana","limit":25}` | Table listing Telangana post offices | `{"query":"Telangana","count":N,"records":[…]}` |
+| P4 | `search_pincode_directory` | `{"query":"Adilabad","limit":10}` | Table with Adilabad post offices | `{"query":"Adilabad","count":N,"records":[…]}` |
+| P5 | `search_pincode_directory` | `{"query":"zzz-nothing","limit":5}` | `No matching post offices found.` | `{"query":"zzz-nothing","count":0,"records":[]}` |
+
+**Ranking check** — search `Thane` and notice that post offices in the
+*Thane* district appear before matches in other districts. This confirms the
+`CASE _relevance` ordering is working.
+
+### 9.4 Error-path tests — every one should return markdown, not crash
 
 | # | Server | Tool | Arguments | Expected in Results |
 | --- | --- | --- | --- | --- |
@@ -439,15 +531,16 @@ For every call below, the **Results** tab shows the markdown block and the
 | E6 | college | `read_query` | `{"sql":"DROP TABLE colleges"}` | `**Invalid query:** Only SELECT statements are allowed.` |
 | E7 | college | `read_query` | `{"sql":"SELECT * FROM students; DELETE FROM students"}` | `**Invalid query:** Forbidden keyword found in SQL` |
 | E8 | college | `read_query` | `{"sql":"SELECT * FROM no_such_table"}` | `**Query execution failed:** no such table: no_such_table` |
+| E9 | pincode | `search_pincode_directory` | `{"query":"","limit":10}` | `No matching post offices found.` (empty query → empty pattern, no crash) |
 
 For every error path, **Structured Output** should be empty (the `ToolResult`
 has no `structured_content` on errors) and the client-side `is_error` flag is
 `True`.
 
-### 9.4 Resource tests
+### 9.5 Resource tests
 
 In **Resources** tab, click any entry to read it. No arguments for most; the
-templated one takes a parameter in the UI.
+templated ones take a parameter in the UI.
 
 | # | Server | Resource URI | Expected |
 | --- | --- | --- | --- |
@@ -463,8 +556,14 @@ templated one takes a parameter in the UI.
 | R10 | college | `stats://college_db` | `# College DB row counts` + bullet list |
 | R11 | college | `catalog://tools` | College tools table |
 | R12 | college | `colleges://all` | Full colleges Markdown table |
+| R13 | pincode | `pincode://stats` | JSON: `{"total_records":N,"distinct_pincodes":M,"states":S,"columns":[…]}` |
+| R14 | pincode | `pincode://schema` | JSON: `{"columns":{…},"search_hint":"…"}` |
+| R15 | pincode | `pincode://sample` | JSON array of 5 sample records |
+| R16 | pincode | `pincode://states` | JSON array of `{"state":…,"records":N}` sorted desc |
+| R17 | pincode | `pincode://state/TELANGANA` | JSON with district breakdown, or `{"error":…}` for unknown state |
+| R18 | pincode | `pincode://pincode/504273` | JSON with `count` + `records` array, or `{"error":…}` for unknown PIN |
 
-### 9.5 Prompt tests
+### 9.6 Prompt tests
 
 In **Prompts** tab, pick a prompt, fill arguments, and Inspector shows the
 **expanded prompt text** (it does not execute it — prompts are instructions
@@ -480,16 +579,23 @@ for a downstream LLM).
 | P6 | college | `analyze_student` | `{"student_id":"STU…"}` | `Analyze student \`STU…\` using the \`college-info\` MCP server.` |
 | P7 | college | `audit_fee_defaulters` | `{"min_outstanding":20000,"limit":20}` | `Produce a fee-defaulters audit …` |
 | P8 | college | `compare_colleges` | `{"college_a":"C001","college_b":"C002"}` | `Compare colleges \`C001\` and \`C002\` …` |
+| P9 | pincode | `lookup_pincode_prompt` | `{"pincode":"504273"}` | `Look up PIN code 504273 using the India Pincode Directory.` |
+| P10 | pincode | `find_post_offices_prompt` | `{"district":"Thane"}` | `Find post offices in Thane using search_pincode_directory.` |
+| P11 | pincode | `state_overview_prompt` | `{"state":"TELANGANA"}` | `Summarise the postal network for TELANGANA.` |
+| P12 | pincode | `pincode_validation_prompt` | `{"codes":"504273,400001"}` | `Validate the following PIN codes against the India Pincode Directory:` |
+| P13 | pincode | `nearby_analysis_prompt` | `{"pincode":"504273"}` | `Analyse post offices near PIN code 504273 (approximate radius: 50 km).` |
 
-### 9.6 Quick pass/fail checklist
+### 9.7 Quick pass/fail checklist
 
-- [ ] Both servers show **Connected** in the Servers view
+- [ ] All three servers show **Connected** in the Servers view
 - [ ] Stock server: **7 tools** listed, **6 resources** (`stocks://*` + `catalog://tools`), **4 prompts**
 - [ ] College server: **9 tools** listed, **6 resources**, **4 prompts**
+- [ ] Pincode server: **1 tool** listed, **6 resources**, **5 prompts**
 - [ ] At least one **stock tool** returns both markdown **and** structured output (use S1)
 - [ ] At least one **college tool** returns both markdown **and** structured output (use C1)
-- [ ] One **resource** reads successfully (use R8 or R9)
-- [ ] One **prompt** expands with your arguments interpolated (use P1)
+- [ ] The **pincode tool** returns both markdown **and** structured output (use P1)
+- [ ] One **resource** reads successfully from each server (R8, R14, R6)
+- [ ] One **prompt** expands with your arguments interpolated (P1, P6, P9)
 - [ ] One **error path** returns a readable markdown error (use E3 or E6)
 
 ---
@@ -506,16 +612,21 @@ async def main():
     servers = [
         "mcp_servers/indian_stock_market_mcp.py",
         "mcp_servers/college_mcp.py",
+        "mcp_servers/india_pincode_directory_mcp.py",
     ]
     clients, tools, resources, prompts = await create_tool_registry(servers)
     try:
         # all tool names
         print("\n".join(sorted(tools)))
-        # call a tool
-        result = await run_tool(tools, "get_company_info", {"symbol": "TCS"})
-        # result is a CallToolResult:
-        print(result.content[0].text)         # markdown
-        print(result.structured_content)      # typed JSON
+        # call a stock tool
+        r1 = await run_tool(tools, "get_company_info", {"symbol": "TCS"})
+        # call a college tool
+        r2 = await run_tool(tools, "fee_defaulters", {"min_outstanding": 200})
+        # call the pincode tool
+        r3 = await run_tool(tools, "search_pincode_directory", {"query": "504273"})
+        for r in (r1, r2, r3):
+            print(r.content[0].text)          # markdown
+            print(r.structured_content)       # typed JSON
     finally:
         await close_servers(clients)
 
@@ -529,14 +640,13 @@ StdioTransport(command=sys.executable, args=[str(server)])
 ```
 
 — `sys.executable`, not `"python"`. This guarantees the subprocess runs under
-the **same venv interpreter** as the client, so `yfinance`, `aiosqlite`, and
-`model.*` are always importable. Never hardcode `"python"` there.
+the **same venv interpreter** as the client, so `yfinance`, `aiosqlite`,
+`duckdb`, and `model.*` are always importable. Never hardcode `"python"` there.
 
 Running `python .\registry_demo.py` executes this flow and prints results for
-a stock tool and a college tool. Both servers' results are shown.
+one tool from each server.
 
 ---
-
 
 ## 11. Connecting with Ollama / mcphost
 
@@ -544,9 +654,11 @@ Two JSON catalogs live in `mcp_servers/`. Pick the one that matches your launche
 
 | File | `command` | `args` | Use it for |
 | --- | --- | --- | --- |
+| `mcp_servers/mcp.json` | `"python"` (resolved from `PATH`) | relative | MCP Inspector, dev machines with `.venv` active |
 | `mcp_servers/ollama_mcp.json` | `<venv>\Scripts\python.exe` (absolute) | absolute | `mcphost`, desktop shortcuts, IDEs, Task Scheduler — anything that may not inherit an activated shell |
 
-**Use `ollama_mcp.json` with `mcphost`.** It contains everything the child process needs to start correctly:
+**Use `ollama_mcp.json` with `mcphost`.** It contains everything the child
+process needs to start correctly:
 
 ```json
 {
@@ -554,18 +666,39 @@ Two JSON catalogs live in `mcp_servers/`. Pick the one that matches your launche
     "college-info": {
       "command": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\.venv\\Scripts\\python.exe",
       "args": ["D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\mcp_servers\\college_mcp.py"],
-      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs"
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs",
+      "type": "stdio"
     },
     "indian-stock": {
       "command": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\.venv\\Scripts\\python.exe",
       "args": ["D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\mcp_servers\\indian_stock_market_mcp.py"],
-      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs"
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs",
+      "type": "stdio"
+    },
+    "indian-Pincode": {
+      "command": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\.venv\\Scripts\\python.exe",
+      "args": ["D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\mcp_servers\\india_pincode_directory_mcp.py"],
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs",
+      "type": "stdio"
     }
   }
 }
 ```
 
-If you clone the repo on a different machine, edit the three absolute paths in each entry (`command`, `args[0]`, `cwd`). Or regenerate the file from your own paths — see §11.7.
+If you clone the repo on a different machine, edit the three absolute paths in
+each entry (`command`, `args[0]`, `cwd`). Or regenerate the file — see §11.10.
+
+> **Naming note:** the pincode key in the JSON is `indian-Pincode`
+> (mixed case, capital P) — the other keys are lowercase-hyphenated
+> (`indian-stock`, `college-info`). The server itself declares
+> `FastMCP("Indian PinCode Directory Server")`, so the name that shows up in
+> `mcphost`'s startup log is the human-readable one. If you prefer consistency,
+> rename the key to `indian-pincode` — nothing depends on the exact casing.
+
+> **Environment variable gotcha:** the college entry in some configs includes
+> `"env": { "COLLEGE_DB_PATH": "" }` — an **empty** string. Empty env vars
+> do nothing useful; remove the `env` block entirely, or set it to an absolute
+> path. See §11.9.
 
 ### 11.1 Install mcphost
 
@@ -605,7 +738,9 @@ ollama list        # shows at least one model
 mcphost -m ollama:qwen2.5:7b --config "D:\Tech-Work\AI-Tech\Local-MCP-Severs\mcp_servers\ollama_mcp.json"
 ```
 
-You can run this from `C:\Windows\System32`, a desktop shortcut, a VS Code task, or anywhere else. The JSON pins the venv interpreter and absolute script paths, so no shell activation is required.
+You can run this from `C:\Windows\System32`, a desktop shortcut, a VS Code task,
+or anywhere else. The JSON pins the venv interpreter and absolute script paths,
+so no shell activation is required.
 
 **Expected startup lines:**
 
@@ -613,20 +748,26 @@ You can run this from `C:\Windows\System32`, a desktop shortcut, a VS Code task,
 Loading Ollama model...
 Connected to MCP server: college-info
 Connected to MCP server: indian-stock
-Loaded 16 tools
+Connected to MCP server: indian-Pincode
+Loaded 17 tools
 ```
 
-If you see `Loaded 16 tools` → the wiring is correct. Whether the model actually *calls* the tools is a separate question (§11.6).
+If you see `Loaded 17 tools` → the wiring is correct. Whether the model actually
+*calls* the tools is a separate question (§11.6).
 
 **What you should NOT see:**
 
-- `transport closed` — a server crashed at import time; run it manually (`python mcp_servers\college_mcp.py`) to see the traceback
-- `Loaded 0 tools` — servers connected but no tools were discovered; usually means the servers exited immediately after handshake
-- `Initialization timeout` — the handshake never completed; typically the `command` / `args` / `cwd` paths are wrong for your machine
+- `transport closed` — a server crashed at import time; run it manually
+  (`python mcp_servers\india_pincode_directory_mcp.py`) to see the traceback
+- `Loaded 0 tools` — servers connected but no tools were discovered; usually
+  means the servers exited immediately after handshake
+- `Initialization timeout` — the handshake never completed; typically the
+  `command` / `args` / `cwd` paths are wrong for your machine
 
 ### 11.4 Sample prompts that work
 
-Start with a **single-tool, single-value** prompt. The model's first job is to recognize that a tool call is possible.
+Start with a **single-tool, single-value** prompt. The model's first job is to
+recognize that a tool call is possible.
 
 | # | Prompt | Tool invoked | Expected answer shape |
 | --- | --- | --- | --- |
@@ -636,6 +777,9 @@ Start with a **single-tool, single-value** prompt. The model's first job is to r
 | 4 | `List every table in the college database.` | `list_tables {}` | Bullet list of table names |
 | 5 | `Compare the outstanding fees between C001 and C002.` | `college_summary {"college_id":"C001"}` + `college_summary {"college_id":"C002"}` | Side-by-side comparison |
 | 6 | `What is the NIFTY999 index value?` | `get_index {"index_name":"NIFTY999"}` → error `**Unknown index 'NIFTY999'.** Try one of: …` | Model reads the error and reports the available aliases — a good behaviour test |
+| 7 | `Which post offices are in the 504273 PIN code?` | `search_pincode_directory {"query":"504273"}` | Table/paragraph listing the offices, their types, and delivery status |
+| 8 | `Find post offices in Thane district.` | `search_pincode_directory {"query":"Thane","limit":25}` | Numbered list grouped by PIN code |
+| 9 | `How many states does the pincode directory cover?` | `search_pincode_directory` (or read `pincode://states`) | Count of states with the top few by record count |
 
 ### 11.5 Sample verified transcript (qwen2.5-fast)
 
@@ -644,7 +788,8 @@ $ mcphost -m ollama:qwen2.5-fast:latest --config "D:\Tech-Work\AI-Tech\Local-MCP
 
 Connected to MCP server: college-info
 Connected to MCP server: indian-stock
-Loaded 16 tools
+Connected to MCP server: indian-Pincode
+Loaded 17 tools
 
 You › Give me the latest quote for HDFCBANK.
 
@@ -666,11 +811,14 @@ day low of ₹854.00. The P/E ratio is 18.82, and the market capitalization
 is ₹1,328,747.83 Cr.
 ```
 
-Notice how the **tool result shown in the terminal** is a JSON envelope, **but** the model's answer uses clean prose with the correct numbers. This is expected — see §11.7.
+Notice how the **tool result shown in the terminal** is a JSON envelope, **but**
+the model's answer uses clean prose with the correct numbers. This is expected
+— see §11.7.
 
 ### 11.6 Model recommendations
 
-Tool-calling reliability varies a lot across Ollama models. This table is based on real runs against these servers:
+Tool-calling reliability varies a lot across Ollama models. This table is based
+on real runs against these servers:
 
 | Model | Tool calling | Notes |
 | --- | --- | --- |
@@ -680,12 +828,17 @@ Tool-calling reliability varies a lot across Ollama models. This table is based 
 | `qwen3:8b` | ✅✅ Best | Alternative to 2.5; strong tool support |
 | `llama3.2:3b` | ✅ Good | Smallest reliable model |
 | `mistral:7b` | ⚠️ Inconsistent | Sometimes skips tools, sometimes works |
+| `phi4-mini:latest` | ❌ Not reliable | Primarily a reasoning model; often answers in prose without calling tools |
+| `gemma2:2b` | ❌ Not usable | Does not call tools |
 
-If the model answers with "I don't have access to real-time data" or invents numbers instead of calling a tool, the servers are not the problem — the model is. Switch to `qwen2.5:7b` or larger.
+If the model answers with "I don't have access to real-time data" or invents
+numbers instead of calling a tool, the servers are not the problem — the model
+is. Switch to `qwen2.5:7b` or larger.
 
 ### 11.7 Why the terminal shows JSON but MCP Inspector shows markdown
 
-Both are correct — they're just different views of the same `ToolResult`. The server returns:
+Both are correct — they're just different views of the same `ToolResult`. The
+server returns:
 
 ```json
 {
@@ -700,14 +853,22 @@ Both are correct — they're just different views of the same `ToolResult`. The 
 | **MCP Inspector** → *Structured Output* tab | The **JSON** from `structuredContent` |
 | **mcphost** | The **whole `CallToolResult`** serialized as a JSON envelope (`content` + `structuredContent`) |
 
-mcphost's *display* is verbose, but its *delivery* to the model is correct — that's why the model's answer quotes the exact numbers from the data. Every tool-capable model (qwen2.5, qwen3, llama3.2) parses this envelope without trouble.
+mcphost's *display* is verbose, but its *delivery* to the model is correct —
+that's why the model's answer quotes the exact numbers from the data. Every
+tool-capable model (qwen2.5, qwen3, llama3.2) parses this envelope without
+trouble.
 
-**Do not "fix" this by stripping `structuredContent` from tool responses.** That would sacrifice the Option B contract (markdown for LLMs, JSON for programmatic clients) and break the test suite. The mcphost display is cosmetic; the data is intact.
+**Do not "fix" this by stripping `structuredContent` from tool responses.**
+That would sacrifice the Option B contract (markdown for LLMs, JSON for
+programmatic clients) and break the test suite. The mcphost display is
+cosmetic; the data is intact.
 
 If a cleaner Ollama experience matters to you, two options:
 
-- **Update mcphost** — newer builds sometimes render `content[0].text` prettier. `go install github.com/mark3labs/mcphost@latest`.
-- **Use a different client** — Claude Desktop, `mcp-cli`, and most custom agents render `content[0].text` directly.
+- **Update mcphost** — newer builds sometimes render `content[0].text`
+  prettier. `go install github.com/mark3labs/mcphost@latest`.
+- **Use a different client** — Claude Desktop, `mcp-cli`, and most custom
+  agents render `content[0].text` directly.
 
 ### 11.8 Troubleshooting
 
@@ -715,24 +876,32 @@ If a cleaner Ollama experience matters to you, two options:
 | --- | --- | --- |
 | `mcphost: command not found` | Go bin dir not on `PATH` | `$env:PATH += ";$(go env GOPATH)\bin"` |
 | `Failed to load MCP server 'college-info': initialization timeout or failed: transport error: transport closed` | Child process exited before handshake — usually the paths in `args` don't resolve against the child's CWD | Use **absolute paths** in `args` (as in `ollama_mcp.json`). Verify: `cd C:\Windows\System32; & 'D:\…\.venv\Scripts\python.exe' 'D:\…\mcp_servers\college_mcp.py'` — the server should start and wait silently |
-| `Loaded 0 tools` (both servers "connected") | Server crashed immediately after handshake | Run the server **directly** (`python mcp_servers\college_mcp.py`) to see the traceback — mcphost hides child stderr |
+| Same error for `indian-Pincode` | Likely cause: the CSV is missing, so the server raises `FileNotFoundError` at startup | `Test-Path .\data\india_pincode_directory_DEC_2026.csv` → must be `True`. Run the server directly to see the traceback |
+| `Loaded 0 tools` (all servers "connected") | Server crashed immediately after handshake | Run the server **directly** (`python mcp_servers\college_mcp.py`) to see the traceback — mcphost hides child stderr |
 | `Unable to open database file` when calling a college tool | `cwd` not applied, so the relative `college_db/…` path doesn't resolve | Keep `"cwd"` in the JSON, **or** add `env: {"COLLEGE_DB_PATH": "<absolute>"}` to the college entry (see §11.9) |
 | Model doesn't call any tool | Model not tool-trained | Switch to `qwen2.5:7b`, `qwen2.5-fast`, `qwen3:8b`, or `llama3.2:3b` |
 | Model calls tool but the answer has wrong numbers | Rare — the model mis-parsed the envelope | Try a larger model; if the values in the `structuredContent` shown on screen are themselves wrong, that's a server data issue (Yahoo returned stale data — retry later) |
 | Terminal shows a giant escaped JSON blob | Expected — mcphost displays the full `CallToolResult` | See §11.7 |
+| `No matching post offices found.` when querying a valid pincode | The CSV might be stale (e.g. new PINs after the DEC_2026 snapshot) or the query has trailing spaces | Try the raw 6-digit PIN; search by district instead |
 
-**Fastest debugging move** — run the servers directly (bypass mcphost). From **any** directory:
+**Fastest debugging move** — run the servers directly (bypass mcphost). From
+**any** directory:
 
 ```powershell
 & 'D:\Tech-Work\AI-Tech\Local-MCP-Severs\.venv\Scripts\python.exe' 'D:\Tech-Work\AI-Tech\Local-MCP-Severs\mcp_servers\college_mcp.py'
 & 'D:\Tech-Work\AI-Tech\Local-MCP-Severs\.venv\Scripts\python.exe' 'D:\Tech-Work\AI-Tech\Local-MCP-Severs\mcp_servers\indian_stock_market_mcp.py'
+& 'D:\Tech-Work\AI-Tech\Local-MCP-Severs\.venv\Scripts\python.exe' 'D:\Tech-Work\AI-Tech\Local-MCP-Severs\mcp_servers\india_pincode_directory_mcp.py'
 ```
 
-Both should start and **wait silently** — that's the correct behaviour for stdio MCP. Any traceback you see here is the real bug; fix that first, then retry mcphost.
+All three should start and **wait silently** — that's the correct behaviour for
+stdio MCP. Any traceback you see here is the real bug; fix that first, then
+retry mcphost.
 
 ### 11.9 Fixing the college DB path if `cwd` is not applied
 
-If your mcphost build doesn't honor `"cwd"` — the college server still starts, but its first tool call fails with `unable to open database file`. Two ways to fix:
+If your mcphost build doesn't honor `"cwd"` — the college server still starts,
+but its first tool call fails with `unable to open database file`. Two ways to
+fix:
 
 **Option A — add `COLLEGE_DB_PATH` to the `env` block** (works with any mcphost version):
 
@@ -746,6 +915,11 @@ If your mcphost build doesn't honor `"cwd"` — the college server still starts,
   }
 }
 ```
+
+**Do not set `COLLEGE_DB_PATH` to an empty string.** That's a common
+copy-paste accident — it looks like "configured" but actually breaks the
+default. Either delete the `env` block entirely or give it a real absolute
+path.
 
 **Option B — make the server CWD-independent** (root-cause fix, recommended):
 
@@ -763,19 +937,27 @@ _db_p = Path(_raw_db)
 DB_PATH = _db_p if _db_p.is_absolute() else (_PROJECT_ROOT / _db_p).resolve()
 ```
 
-Now `DB_PATH` is always absolute, computed from the script's location — no `cwd` and no `env` needed. The college server becomes as self-locating as the stock server.
+Now `DB_PATH` is always absolute, computed from the script's location — no
+`cwd` and no `env` needed. The college server becomes as self-locating as the
+stock server.
+
+The **pincode server already does this** — it resolves its CSV path via
+`_PROJECT_ROOT / "data/india_pincode_directory_DEC_2026.csv"`, so it's
+CWD-independent today.
 
 ### 11.10 Regenerating `ollama_mcp.json` for your own paths
 
-If you clone the repo on a new machine, the paths inside `ollama_mcp.json` will not match. Easiest fix — run this from the repo root to print the correct JSON:
+If you clone the repo on a new machine, the paths inside `ollama_mcp.json` will
+not match. Easiest fix — run this from the repo root to print the correct JSON:
 
 ```powershell
-python -c "import json, sys; print(json.dumps({'mcpServers': {k: {'command': sys.executable, 'args': [r'<repo>\mcp_servers\<file>.py'], 'cwd': r'<repo>'} for k, file in [('college-info','college_mcp.py'), ('indian-stock','indian_stock_market_mcp.py')]}}, indent=2))"
+python -c "import json, sys; print(json.dumps({'mcpServers': {k: {'command': sys.executable, 'args': [fr'<repo>\mcp_servers\{file}'], 'cwd': r'<repo>'} for k, file in [('college-info','college_mcp.py'), ('indian-stock','indian_stock_market_mcp.py'), ('indian-pincode','india_pincode_directory_mcp.py')]}}, indent=2))"
 ```
 
 Or just hand-edit the three absolute paths in each entry:
 
-- `command` — path to your venv's `python.exe` (`Scripts\python.exe` on Windows, `bin/python` on macOS/Linux)
+- `command` — path to your venv's `python.exe` (`Scripts\python.exe` on
+  Windows, `bin/python` on macOS/Linux)
 - `args[0]` — path to the `.py` server file
 - `cwd` — path to the repo root
 
@@ -789,7 +971,7 @@ python -c "import json; json.load(open('mcp_servers/ollama_mcp.json')); print('J
 
 ## 12. Logging
 
-`logging_setup.py` centralises logging for both servers **and** the client.
+`logging_setup.py` centralises logging for all servers **and** the client.
 
 - **Console handler → `sys.stderr`** (critical: stdout is the MCP wire).
 - **Rotating file handler → `logs/mcp-servers.log`** (10 MB × 5 backups).
@@ -840,10 +1022,23 @@ python .\registry_demo.py
 - NaN responses are converted to `None` (rendered as `N/A`). If a **required**
   field is missing, the tool returns a readable error instead of crashing.
 
+### Pincode data
+
+- The CSV (`data/india_pincode_directory_DEC_2026.csv`) is a **static snapshot**
+  of India Post data. New PIN codes issued after the snapshot date will not
+  appear, and retired PINs may still be listed.
+- All columns are read as `VARCHAR` — PIN codes keep leading zeroes and values
+  like `"NA"` are not silently converted to nulls.
+- **Pincode coordinates (`latitude`, `longitude`) are strings**, not numbers,
+  and may be empty. Do not do arithmetic on them without checking.
+- **No auth.** Like the other servers, this is a local `stdio` subprocess.
+  Nothing listens on a port. Do not expose to untrusted users.
+
 ### Deployment boundary
 
-- Both servers are local `stdio` subprocesses. Nothing listens on a TCP port.
-- Do not expose either server or MCP Inspector to untrusted users without a
+- All three servers are local `stdio` subprocesses. Nothing listens on a TCP
+  port.
+- Do not expose any server or MCP Inspector to untrusted users without a
   security review.
 
 ---
@@ -853,24 +1048,29 @@ python .\registry_demo.py
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `ModuleNotFoundError: logging_setup` | `sys.path` does not include project root | The `_SCRIPT.parent.parent` + `sys.path.insert` block must run **before** any project-local import |
-| `ModuleNotFoundError: model.college_models` (or stock) | `model/` file missing or not created | Both files in `model/` must exist; `model/__init__.py` marks the package |
+| `ModuleNotFoundError: model.college_models` (or stock / pincode) | `model/` file missing or not created | All three files in `model/` must exist; `model/__init__.py` marks the package |
 | `Invalid JSON: trailing characters ... input_value='2026-... INFO ...'` | A logger writes to **stdout** | Ensure `logging_setup.py` console handler uses `sys.stderr` |
 | `NameError: name 'json' is not defined` | Missing `import json` in stock server | Add to top imports |
-| `ConnectionClosedError` when connecting the college server | Child crashed at import | Run `python .\mcp_servers\college_mcp.py` **directly** to see the real traceback — the MCP client swallows child stderr by default |
+| `ConnectionClosedError` when connecting a server | Child crashed at import | Run `python .\mcp_servers\<file>.py` **directly** to see the real traceback — the MCP client swallows child stderr by default |
+| `FileNotFoundError: Pincode CSV not found` | `data/india_pincode_directory_DEC_2026.csv` is missing | Place the CSV at the expected path — the server checks at startup and fails fast |
 | `Tool result contains a non-finite float (nan) at $.price` | `yfinance` returned NaN | Already fixed in stock server via `_finite()`; if you add a new tool, use `_finite()` on every numeric from yfinance |
 | `json.JSONDecodeError: ... INDEX_TICKERS` | Value in `.env` is not valid JSON | One line, single outer quotes, no trailing comma, UTF-8 no BOM |
 | `INDEX_TICKERS` not picked up (fallback used) | Wrong `.env` or stale venv | Log `dotenv file = ...` once; ensure `load_dotenv(PROJECT_ROOT / ".env")` runs before `os.getenv` |
-| College tools: *"unable to connect to database"* | `COLLEGE_DB_PATH` relative + wrong CWD | Keep `"cwd"` in `mcp.json` at repo root, or set `COLLEGE_DB_PATH` absolute |
+| College tools: *"unable to connect to database"* | `COLLEGE_DB_PATH` relative + wrong CWD | Keep `"cwd"` in `mcp.json` at repo root, or set `COLLEGE_DB_PATH` absolute; **do not** set it to an empty string |
 | Inspector shows `Disconnected` | Client inherited a system `python` | Activate `.venv` **before** launching Inspector |
 | Tool call fails with empty catalog | Server failed mid-startup | Run the server manually — see "Fastest debugging move" below |
 | Markdown tables look broken in a specific client | That client doesn't render markdown | Use `structured_content` instead — it is always returned |
 | `fee_defaulters` returns empty list | `min_outstanding` too high or status filter excludes all rows | Try `min_outstanding=0`; `payment_status IN ('Partial','Pending')` is hardcoded |
+| `No matching post offices found.` | Query empty, or PIN/district genuinely not in the CSV | Try a different spelling; search by district; verify CSV is loaded (`pincode://stats` resource) |
+| Pincode resource returns `{"error": "..."}` | Requested state or PIN not in the directory | Confirm spelling; try `pincode://states` to see available state names |
 
 **Fastest debugging move:** when a server "connects but tools fail", run it
 directly to see the real exception:
 
 ```powershell
 python .\mcp_servers\college_mcp.py
+python .\mcp_servers\indian_stock_market_mcp.py
+python .\mcp_servers\india_pincode_directory_mcp.py
 ```
 
 You will get the full traceback on stderr. The MCP client does not surface
@@ -882,8 +1082,8 @@ child stderr by default — which hides import errors and early crashes.
 
 ### Decisions
 
-- **One process per server.** Isolation between network and local data; no
-  cross-contamination of tool names.
+- **One process per server.** Isolation between network, local DB, and static
+  CSV data; no cross-contamination of tool names.
 - **`ToolResult` for every tool.** Markdown for LLMs and chat UIs, structured
   JSON for programmatic clients. Neither audience is forced to parse the other.
 - **Pydantic models in `model/`.** Shared across server, renderers, and any
@@ -898,10 +1098,25 @@ child stderr by default — which hides import errors and early crashes.
   in `.env` and parsed in code — not a Python literal, not YAML.
 - **`_finite()` on every yfinance number.** NaN from Yahoo is a fact of life;
   we turn it into a clear error instead of a serialisation crash.
+- **DuckDB for the pincode directory.** The CSV is read once at startup into
+  an in-memory table with `all_varchar=True`. Analytical SQL (ranking,
+  grouping, state rollups) runs at millisecond latency. Alternative
+  (pandas) would be slower and lose the leading-zero guarantee on PIN codes.
+- **Pincode resources return JSON, not markdown.** Unlike stock/college
+  resources (which return prose Markdown for LLMs), the pincode resources
+  return structured JSON — they are designed for programmatic lookups
+  (`pincode://pincode/{code}` → all offices for a code). LLM clients can
+  still consume the JSON; it's just less pretty. The pincode **tool** returns
+  markdown + structured content, same as everyone else.
+- **Pincode tools are synchronous.** DuckDB in-memory queries complete in
+  under a millisecond, so `def` is safe and simpler than `async def`. If you
+  later move to a network source, wrap the call in `asyncio.to_thread` and
+  convert the tool to `async def`.
 
 ### Roadmap (not implemented)
 
-- Automated tests with mocked Yahoo responses (deterministic CI).
+- Automated tests for the pincode server (see `tests/test_pincode_server.py`
+  if present; add alongside `test_stock_server.py` / `test_college_server.py`).
 - `mcp.json` variant with explicit venv interpreter path for `mcphost`
   without activation.
 - A `tools.json` manifest describing each tool for non-MCP consumers.
@@ -910,6 +1125,8 @@ child stderr by default — which hides import errors and early crashes.
 - `dump-schema` CLI that generates `describe_table` output as Markdown for
   README embedding.
 - Structured request tracing (spans per tool call in the log).
+- Docker image with all three servers (one container, one `docker run` per
+  server; `-v` for `college_db/`).
 
 ---
 
