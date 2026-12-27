@@ -1,4 +1,4 @@
-# SETUP — From Zero to a Working MCP Server Pair
+# SETUP — From Zero to a Working MCP Server Suite
 
 This guide walks you through **every** step needed to go from a fresh clone to
 calling your first MCP tool. Follow it in order; each section ends with a
@@ -35,13 +35,16 @@ cd Local-MCP-Severs
 ```powershell
 Test-Path .\mcp_servers\college_mcp.py              # → True
 Test-Path .\mcp_servers\indian_stock_market_mcp.py  # → True
+Test-Path .\mcp_servers\india_pincode_directory_mcp.py # → True
+Test-Path .\mcp_servers\news_pulse_mcp.py           # → True
 Test-Path .\model\stock_models.py                   # → True
 Test-Path .\model\college_models.py                 # → True
+Test-Path .\model\news_models.py                    # → True
 Test-Path .\model\__init__.py                       # → True
 ```
 
-All five must be `True`. If any is `False`, the repository is missing a file
-from the Option B refactor — re-pull or re-copy that file before continuing.
+All listed paths must be `True`. If any is `False`, restore the missing file
+from the repository before continuing.
 
 ---
 
@@ -95,13 +98,36 @@ python -m pip install -r requirements.txt
 **Verify:**
 
 ```powershell
-python -c "import fastmcp, aiosqlite, yfinance, pydantic, dotenv, pandas; print('Deps OK')"
+python -c "import fastmcp, aiosqlite, yfinance, pydantic, dotenv, pandas, duckdb, feedparser, httpx, trafilatura; print('Deps OK')"
 ```
 
 You should see `Deps OK`.
 
 > Do **not** run `pip freeze > requirements.txt` — it would overwrite pinned
 > versions with machine-specific packages.
+
+### 3.1 Install test dependencies
+
+The test runner and coverage plugin are development-only dependencies. Install
+them separately from the runtime packages:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+```
+
+Run the test suite from the repository root:
+
+```powershell
+python -m pytest -v
+```
+
+To run tests and generate an HTML coverage report:
+
+```powershell
+python -m pytest -v --cov=. --cov-report=html
+```
+
+Open `htmlcov\index.html` to view the report.
 
 ---
 
@@ -136,9 +162,45 @@ Expected: `['colleges', 'students', 'faculty', 'staff', 'departments', 'student_
 
 ---
 
+## 4.1 Verify the news feed configuration
+
+The news server reads its country-to-RSS feed map from:
+
+```text
+data/news_feeds.json
+```
+
+Verify and inspect it:
+
+```powershell
+Test-Path .\data\news_feeds.json  # → True
+python -c "import json; d=json.load(open('data/news_feeds.json', encoding='utf-8')); print(sorted(d))"
+```
+
+Expected country codes include at least `GLOBAL` and `IN`. Each country value
+must be a list of objects containing string `name` and `url` fields. Invalid
+JSON or an invalid feed structure will produce a readable news-tool error.
+
+---
+
 ## 5. Configure `.env`
 
-Create `.env` in the **repository root** if it does not exist.
+Create `.env` in the **repository root** from the checked-in example. Run this
+from the repository root and only if `.env` does not already exist:
+
+```powershell
+Copy-Item .\.env-example .\.env
+```
+
+macOS / Linux:
+
+```bash
+cp .env-example .env
+```
+
+Then open `.env` and adjust the values for your machine. The example already
+contains logging settings, the default college database path and row limit,
+and the stock index map. Do not commit your local `.env` file.
 
 ### 5.1 Minimal `.env` (server runs, uses built-in defaults)
 
@@ -149,8 +211,9 @@ COLLEGE_DB_PATH=college_db/college_university.db
 COLLEGE_MAX_ROWS=200
 ```
 
-This is enough to start both servers and pass every tool test. `INDEX_TICKERS`
-will fall back to a small built-in default (`NIFTY50`, `NIFTY_50`, `NIFTY`).
+If you prefer a minimal configuration instead of the example, these settings
+are sufficient to start the servers. `INDEX_TICKERS` will fall back to the
+built-in default aliases (`NIFTY50`, `NIFTY_50`, `NIFTY`).
 
 ### 5.2 Full `.env` (with a custom `INDEX_TICKERS` map)
 
@@ -198,7 +261,7 @@ If you see `python-dotenv could not parse statement` warnings → see §12.1.
 ## 6. Configure `mcp_servers/mcp.json`
 
 This file is consumed by MCP Inspector, `mcphost`, and any compatible client.
-Replace the two `cwd` values with **your** absolute repo path.
+Replace the `cwd` values with **your** absolute repo path.
 
 ```json
 {
@@ -211,6 +274,16 @@ Replace the two `cwd` values with **your** absolute repo path.
     "indian-stock": {
       "command": "python",
       "args": ["mcp_servers\\indian_stock_market_mcp.py"],
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs"
+    },
+    "indian-pincode": {
+      "command": "python",
+      "args": ["mcp_servers\\india_pincode_directory_mcp.py"],
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs"
+    },
+    "news-pulse": {
+      "command": "python",
+      "args": ["mcp_servers\\news_pulse_mcp.py"],
       "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs"
     }
   }
@@ -261,6 +334,23 @@ python .\mcp_servers\indian_stock_market_mcp.py
 Same behaviour. You should see **no** `python-dotenv could not parse`
 warnings and **no** traceback. If you do, revisit §5.
 
+### 7.3 Pincode server
+
+```powershell
+python .\mcp_servers\india_pincode_directory_mcp.py
+```
+
+The process should start and wait.
+
+### 7.4 News server
+
+```powershell
+python .\mcp_servers\news_pulse_mcp.py
+```
+
+The process should start without a traceback. A valid feed file, RSS network
+access and article extraction dependencies are required for live news calls.
+
 > **Why run directly?** When a server "connects but tools fail", the MCP
 > client typically reports only `ConnectionClosedError` — the real exception
 > is on the child process's stderr, which the client discards. Running the
@@ -309,15 +399,15 @@ Validating Prompts
 
 ### 8.1 Confirm the counts
 
-The three section headers should each list:
+The registry demo section headers should each list:
 
 | Section | Expected |
 | --- | --- |
-| Available Tools | **16** entries (7 + 9) |
-| Validating Resources | **11** entries (5 stock + 6 college — `catalog://tools` appears once per server, so 11 unique URIs) |
-| Validating Prompts | **8** entries (4 + 4) |
+| Available Tools | **19** entries (7 stock + 9 college + 1 pincode + 2 news) |
+| Validating Resources | **24** entries (6 stock + 6 college + 6 pincode + 6 news) |
+| Validating Prompts | **14** entries (4 stock + 4 college + 5 pincode + 1 news) |
 
-If prompts are **not 8** — e.g. 2 entries named after resources — see §12.2.
+If prompts are **not 14** — for example 2 entries named after resources — see §12.2.
 
 ### 8.2 Confirm the `ToolResult` shape (markdown + structured)
 
@@ -353,9 +443,9 @@ npx @modelcontextprotocol/inspector --catalog "D:\Tech-Work\AI-Tech\Local-MCP-Se
 
 **Step 3 — connect:**
 
-1. Both `college-info` and `indian-stock` appear in **Servers**.
+1. `college-info`, `indian-stock`, `indian-pincode`, and `news-pulse` appear in **Servers**.
 2. Click each → status becomes **Connected**.
-3. Open **Tools** → **7 stock tools + 9 college tools**.
+3. Open **Tools** → **7 stock + 9 college + 1 pincode + 2 news tools**.
 
 **Step 4 — call tools and inspect both tabs.** Each tool call has two tabs
 that must **both** be populated for a success path:
@@ -396,7 +486,15 @@ Then two more that need IDs from C1/C6:
 | C8 | `college_summary` | `{"college_id":"<an-id-from-C1>"}` | `## <name> (<id>)` + metric table |
 | C9 | `student_profile` | `{"student_id":"<an-id-from-C6>"}` | 3 sections: **Identity**, **Academic**, **Fees** |
 
-### 9.3 Error-path tests — must return markdown, not crash
+### 9.3 News server — first tool calls
+
+| # | Tool | Arguments | Results tab shows | Structured Output tab shows |
+| --- | --- | --- | --- | --- |
+| N1 | `detect_user_locale` | `{}` | `## Your Detected Location` and country details | `{"country_code":"…","country":"…","region":"…","city":"…"}` |
+| N2 | `fetch_top_local_news` | `{"country_code":"IN","include_full_article":true,"limit":3}` | `## Top News for IN — N stories` and article sections | `{"country_code":"IN","count":N,"articles":[{"source":…,"title":…}]}` |
+| N3 | `fetch_top_local_news` | `{"include_full_article":false,"limit":3}` | Locale is detected automatically; RSS stories are listed | `extraction_mode` is `rss_snippet_only` |
+
+### 9.4 Error-path tests — must return markdown, not crash
 
 Try these and confirm the **Results** tab shows a readable markdown error.
 **Structured Output** should be **empty** (error results carry no structured
@@ -412,7 +510,7 @@ content). `is_error` on the client is `True`.
 | E6 | college | `read_query` | `{"sql":"SELECT * FROM students; DELETE FROM students"}` | `**Invalid query:** Forbidden keyword found in SQL` |
 | E7 | college | `read_query` | `{"sql":"SELECT * FROM no_such_table"}` | `**Query execution failed:** no such table: no_such_table` |
 
-### 9.4 Resource tests
+### 9.5 Resource tests
 
 In the **Resources** tab, click an entry to read it. The templated one
 (`schema://table/{table_name}`) prompts for a table name in the UI.
@@ -431,8 +529,16 @@ In the **Resources** tab, click an entry to read it. The templated one
 | R10 | college | `stats://college_db` | `# College DB row counts` |
 | R11 | college | `catalog://tools` | College tools table |
 | R12 | college | `colleges://all` | Full colleges Markdown table |
+| R13 | pincode | `pincode://stats` | JSON statistics |
+| R14 | pincode | `pincode://schema` | JSON column and search guidance |
+| R15 | pincode | `pincode://pincode/504273` | JSON records for a PIN |
+| R16 | news | `news://supported` | News server overview |
+| R17 | news | `news://countries` | Country codes and feed counts |
+| R18 | news | `news://sources/IN` | India RSS source table |
+| R19 | news | `news://schema` | News tool JSON schema guidance |
+| R20 | news | `catalog://tools` | News tools table |
 
-### 9.5 Prompt tests
+### 9.6 Prompt tests
 
 In the **Prompts** tab, pick a prompt, fill arguments, and Inspector shows the
 **expanded prompt text** (it does not execute — prompts are instructions for a
@@ -448,14 +554,18 @@ downstream LLM).
 | P6 | college | `analyze_student` | `{"student_id":"STU…"}` | `Analyze student \`STU…\` using the \`college-info\` MCP server.` |
 | P7 | college | `audit_fee_defaulters` | `{"min_outstanding":20000,"limit":20}` | `Produce a fee-defaulters audit …` |
 | P8 | college | `compare_colleges` | `{"college_a":"C001","college_b":"C002"}` | `Compare colleges \`C001\` and \`C002\` …` |
+| P9 | news | `summarize_local_news` | `{"country_code":"IN"}` | `Use the fetch_top_local_news tool for country code 'IN'` |
 
-### 9.6 Quick pass/fail checklist
+### 9.7 Quick pass/fail checklist
 
-- [ ] Both servers show **Connected**
+- [ ] All four servers show **Connected**
 - [ ] Stock server: **7 tools**, **6 resources**, **4 prompts**
 - [ ] College server: **9 tools**, **6 resources**, **4 prompts**
+- [ ] Pincode server: **1 tool**, **6 resources**, **5 prompts**
+- [ ] News server: **2 tools**, **6 resources**, **1 prompt**
 - [ ] One stock tool returns both markdown **and** structured output (use S1)
 - [ ] One college tool returns both markdown **and** structured output (use C1)
+- [ ] The news tool returns both markdown **and** structured output (use N2)
 - [ ] One resource reads successfully (use R8 or R9)
 - [ ] One prompt expands with your arguments interpolated (use P1)
 - [ ] One error path returns a readable markdown error (use E2 or E5)
@@ -527,7 +637,7 @@ async def main():
     ]
     clients, tools, resources, prompts = await create_tool_registry(servers)
     try:
-        print("\n".join(sorted(tools)))               # all 16 tool names
+        print("\n".join(sorted(tools)))               # all 19 tool names
         r = await run_tool(tools, "list_colleges", {"city": "Mumbai", "limit": 5})
         print(r.content[0].text)
     finally:
@@ -586,7 +696,7 @@ If `mcphost` reports the servers as unavailable:
 | Inspector shows `Disconnected` | System Python used | Activate `.venv` before launching Inspector |
 | Tool list empty after connecting | Server failed mid-startup | Run `python mcp_servers/college_cpm.py` manually — you'll see the real traceback |
 | `yfinance` returns empty DataFrame | Market closed / bad ticker / throttled | Verify with `get_stock_history`; retry later |
-| Prompts count is 2, not 8 | `prompt_registry[resource.name]` bug in manager | See §12.2 |
+| Prompts count is 2, not 14 | `prompt_registry[resource.name]` bug in manager | See §12.2 |
 
 ### 12.1 Fixing `python-dotenv could not parse statement`
 
@@ -617,7 +727,8 @@ Fix the line, re-run the verification in §5.3, and the warnings should be gone.
 
 ### 12.2 Prompts collapsed to 2 entries
 
-If §8.1 shows only **2 prompts** (named `sample_symbols` and `all_colleges` —
+If §8.1 shows only **2 prompts** (named after resources such as
+`sample_symbols` and `all_colleges` —
 resource names instead of prompt names), the manager is storing prompts under
 the wrong key. Check `mcp_manager.py`:
 
@@ -664,16 +775,20 @@ Print and tick off each box:
 - [ ] Python 3.10+ verified; `(Get-Command python).Source` points inside `.venv`
 - [ ] `pip install -r requirements.txt` succeeded; `Deps OK` printed
 - [ ] `college_db/college_university.db` exists and is non-empty
-- [ ] All five files in §1 verified (`Test-Path` all `True`)
+- [ ] All key server and model files in §1 verified (`Test-Path` all `True`)
 - [ ] `.env` in repo root, UTF-8, no parse warnings
+- [ ] `data/news_feeds.json` exists and contains valid country/feed mappings
 - [ ] `mcp.json` `cwd` values match your actual repo path
 - [ ] `python .\mcp_servers\college_mcp.py` starts with no traceback
 - [ ] `python .\mcp_servers\indian_stock_market_mcp.py` starts with no traceback
-- [ ] `python .\registry_demo.py` prints **16 tools, 11 resources, 8 prompts**
+- [ ] `python .\mcp_servers\india_pincode_directory_mcp.py` starts with no traceback
+- [ ] `python .\mcp_servers\news_pulse_mcp.py` starts with no traceback
+- [ ] `python .\registry_demo.py` prints **19 tools, 24 resources, 14 prompts**
 - [ ] Both tool results in the demo print **markdown + `_structured_content keys:`**
-- [ ] MCP Inspector connects to both servers and lists their tools
+- [ ] MCP Inspector connects to all four servers and lists their tools
 - [ ] One stock tool call populates **both** Results and Structured Output (S1)
 - [ ] One college tool call populates **both** Results and Structured Output (C1)
+- [ ] The news tool call populates **both** Results and Structured Output (N2)
 - [ ] One error path returns markdown, not a crash (E2 or E5)
 
 Once every box is ticked, the installation is complete.

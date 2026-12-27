@@ -40,6 +40,64 @@ _EXTERNAL_LOGGER_NAMES = (
     "httpcore",
     "openai",
 )
+import json
+
+_STANDARD_LOG_RECORD_ATTRS = frozenset(
+    {
+        "name",
+        "msg",
+        "args",
+        "levelname",
+        "levelno",
+        "pathname",
+        "filename",
+        "module",
+        "exc_info",
+        "exc_text",
+        "stack_info",
+        "lineno",
+        "funcName",
+        "created",
+        "msecs",
+        "relativeCreated",
+        "thread",
+        "threadName",
+        "processName",
+        "process",
+        "message",
+        "asctime",
+        "taskName",
+    }
+)
+
+
+class _ExtraFormatter(logging.Formatter):
+    """Formatter that appends non-standard LogRecord attributes.
+
+    Any fields passed via ``logger.info(..., extra={"foo": "bar"})`` are
+    rendered at the end of the line as ``foo=bar``. Nested dicts / lists
+    are rendered as compact JSON so they stay one line and remain
+    grep-friendly.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        base = super().format(record)  # renders the LOG_FORMAT line
+
+        extras = {
+            k: v
+            for k, v in record.__dict__.items()
+            if k not in _STANDARD_LOG_RECORD_ATTRS and not k.startswith("_")
+        }
+        if not extras:
+            return base
+
+        parts = []
+        for k in sorted(extras):
+            v = extras[k]
+            if isinstance(v, (dict, list)):
+                v = json.dumps(v, ensure_ascii=False, default=str)
+            parts.append(f"{k}={v}")
+        return f"{base} | " + " ".join(parts)
 
 
 class _LoggerNameFilter(logging.Filter):
@@ -64,9 +122,9 @@ def _level_number(level: str | int | None) -> int:
 
 
 def resolve_log_path(
-    log_file: PathLike | None = None,
-    *,
-    project_root: PathLike | None = None,
+        log_file: PathLike | None = None,
+        *,
+        project_root: PathLike | None = None,
 ) -> Path:
     """Resolve relative log paths from the project root, never CWD."""
     raw = os.getenv("LOG_FILE", DEFAULT_LOG_FILE) if log_file is None else str(log_file)
@@ -113,13 +171,13 @@ def _normalize_external_loggers(level: int) -> None:
 
 
 def setup_logging(
-    level: str | int | None = None,
-    log_file: PathLike | None = None,
-    *,
-    project_root: PathLike | None = None,
-    console: bool = True,
-    max_bytes: int = DEFAULT_MAX_BYTES,
-    backup_count: int = DEFAULT_BACKUP_COUNT,
+        level: str | int | None = None,
+        log_file: PathLike | None = None,
+        *,
+        project_root: PathLike | None = None,
+        console: bool = True,
+        max_bytes: int = DEFAULT_MAX_BYTES,
+        backup_count: int = DEFAULT_BACKUP_COUNT,
 ) -> logging.Logger:
     """Configure one shared root handler set for the whole process.
 
@@ -170,7 +228,8 @@ def setup_logging(
                     "Failed to close logging handler", exc_info=True
                 )
 
-        formatter = logging.Formatter(LOG_FORMAT, datefmt=DATE_FORMAT)
+        # formatter = logging.Formatter(LOG_FORMAT, datefmt=DATE_FORMAT)
+        formatter = _ExtraFormatter(LOG_FORMAT, datefmt=DATE_FORMAT)
         record_filter = _LoggerNameFilter()
 
         if console:

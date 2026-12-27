@@ -2,8 +2,11 @@ fastmcp
 mcp[cli]
 yfinance
 aiosqlite
-aiohttp
-polars
 mcp
 duckdb
 pydantic
+trafilatura
+feedparser
+httpx
+python-dotenv
+pandas
