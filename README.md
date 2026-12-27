@@ -1,4 +1,4 @@
-# Local MCP Servers — Indian Market Intelligence, College & Pincode Data
+# Local MCP Servers — Market, College, Pincode & News Intelligence
 
 ![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![FastMCP](https://img.shields.io/badge/FastMCP-4.x-6E56CF)
@@ -8,11 +8,11 @@
 ![Platform](https://img.shields.io/badge/Testing_Tool-MCP_Inspector%7C%20mcphost-blue)
 
 ---
-![Architecture diagram showing FastMCP Indian Stock Market, College SQLite, and India Pincode servers connected to Ollama and MCP Inspector](/asserts/Local-MCP-Servers-Infographic.png)
+![Architecture diagram showing FastMCP Indian Stock Market, College SQLite, India Pincode and New Plules servers connected to Ollama and MCP Inspector](/asserts/Local-MCP-Servers-Infographic-new.png)
 ---
 
 
->Three independent, Python-based **Model Context Protocol (MCP)** servers that
+>Four independent, Python-based **Model Context Protocol (MCP)** servers that
 expose real capabilities to any MCP-compatible client (MCP Inspector,
 `mcphost`, Claude Desktop, custom agents):
 
@@ -21,21 +21,22 @@ expose real capabilities to any MCP-compatible client (MCP Inspector,
 | **`indian-stock`** | Live quotes, historical OHLCV, company profiles, key stats, news, corporate actions, NSE/BSE indices | Yahoo Finance via `yfinance` |
 | **`college-info`** | College & student discovery, fee summaries, schema introspection, bounded read-only SQL | Local SQLite (`college_university.db`) |
 | **`indian-pincode`** | Search the India Pincode Directory by PIN, post office, district, region, circle, or state | Local CSV loaded into in-memory DuckDB |
+| **`news-pulse`** | Detect locale and fetch/deduplicate local news from public RSS feeds, optionally extracting full article text | Local JSON feed map plus public RSS and article sources |
 
 **At a glance**
 
 | | |
 | --- | --- |
-| Tools | **17** (7 stock + 9 college + 1 pincode) |
-| Resources | **17** (5 stock + 6 college + 6 pincode — `catalog://tools` shared by stock & college) |
-| Prompts | **13** (4 stock + 4 college + 5 pincode) |
+| Tools | **19** (7 stock + 9 college + 1 pincode + 2 news) |
+| Resources | **24** endpoints (6 stock + 6 college + 6 pincode + 6 news) |
+| Prompts | **14** (4 stock + 4 college + 5 pincode + 1 news) |
 | Result shape | **`ToolResult`** — markdown in `content`, typed JSON in `structured_content` |
 | Transports | `stdio` (one process per server) |
 
 ---
-> **MCP Inspector integration**: a convenient way to start all three servers, inspect their tool catalogs, execute calls, and review responses.
+> **MCP Inspector integration**: a convenient way to start all four servers, inspect their tool catalogs, execute calls, and review responses.
 
-![Local MCP Srver Test](/asserts/Local-MCP-Server-Test.png)
+![Local MCP Srver Test](/asserts/Local-MCP-Server-Test-New.png)
 
 ---
 
@@ -61,7 +62,7 @@ expose real capabilities to any MCP-compatible client (MCP Inspector,
 
 ## 1. What's in the box
 
-- **Three FastMCP servers** running as separate `stdio` subprocesses.
+- **Four FastMCP servers** running as separate `stdio` subprocesses.
 - **The best-practice MCP result shape:** every tool returns a `ToolResult`
   carrying both human-readable **markdown** and machine-readable **typed JSON**.
   LLM clients read the markdown; dashboards and programmatic consumers read the
@@ -85,22 +86,8 @@ expose real capabilities to any MCP-compatible client (MCP Inspector,
 
 ## 2. Architecture
 
-```
-                     MCP-compatible client
-                (Inspector · mcphost · custom app)
-                            │
-                     MCP  (JSON-RPC over stdio)
-                            │
-        ┌───────────────────┼───────────────────┐
-        │                   │                   │
-    indian-stock       college-info       indian-pincode
-    (FastMCP, stdio)   (FastMCP, stdio)   (FastMCP, stdio)
-        │                   │                   │
-   yfinance         aiosqlite (query-only)   DuckDB (in-memory)
-        │                   │                   │
-   Yahoo Finance   college_university.db    india_pincode_directory.csv
-     (network)          (local disk)           (local CSV)
-```
+![](asserts/mcp-architecture.png)
+
 
 Each server is an **independent Python process**. Killing one does not affect
 the others. Every child is launched with `sys.executable` (the same venv
@@ -111,7 +98,7 @@ from the activated venv when launched via `mcp.json`.
 
 1. Client spawns the server process (e.g. `python mcp_servers/college_mcp.py`).
 2. Server completes `initialize` handshake over stdout (pure JSON-RPC).
-3. Client calls `tools/list` → server returns its catalog (17 tools total).
+3. Client calls `tools/list` → server returns its catalog (19 tools total).
 4. Client calls `tools/call` with a tool name and JSON arguments.
 5. Server validates, executes, and returns a `ToolResult` — markdown plus
    structured content.
@@ -122,7 +109,7 @@ from the activated venv when launched via `mcp.json`.
 
 ## 3. The `ToolResult` contract
 
-Every tool on all three servers returns FastMCP's `ToolResult`:
+Every tool on all four servers returns FastMCP's `ToolResult`:
 
 ```python
 ToolResult(
@@ -326,6 +313,48 @@ never leaks into `structured_content`.
 
 ---
 
+### 4.4 `news-pulse`
+
+| Property | Value |
+| --- | --- |
+| Entry point | `mcp_servers/news_pulse_mcp.py` |
+| Models | `model/news_models.py` |
+| Feed configuration | `data/news_feeds.json` |
+| Network sources | Public RSS feeds + optional full-article extraction |
+| Concurrency | `asyncio.gather` for RSS and article requests |
+| Article limit | Clamped to 1–10 stories |
+
+**Tools (2)** — both return `ToolResult`
+
+| Tool | Purpose | Required | Optional |
+| --- | --- | --- | --- |
+| `detect_user_locale` | Detect country, region, city and timezone context through IP lookup | — | — |
+| `fetch_top_local_news` | Fetch, deduplicate and optionally extract local news | — | `country_code`, `include_full_article` (`True`), `limit` (`10`) |
+
+The news fetcher selects feeds for the requested country code and falls back to
+`GLOBAL`. Feed failures are skipped; full-article extraction failures are
+discarded in full-text mode, while snippet-only mode retains deduplicated RSS
+articles. Invalid or missing feed configuration returns a readable MCP error.
+
+**Resources (6)** — return Markdown or JSON strings
+
+| URI | Purpose |
+| --- | --- |
+| `news://supported` | Server capabilities and usage overview |
+| `news://countries` | Configured countries and feed counts |
+| `news://sources` | All configured RSS sources |
+| `news://sources/{country_code}` | RSS sources for one country |
+| `news://schema` | JSON schema guidance for `fetch_top_local_news` |
+| `catalog://tools` | News tool catalog |
+
+**Prompts (1)**
+
+| Prompt | Args | Use |
+| --- | --- | --- |
+| `summarize_local_news` | `country_code?` | Ask the LLM to fetch and summarize local stories |
+
+---
+
 ## 5. Technology stack
 
 | Layer | Choice | Why |
@@ -335,6 +364,8 @@ never leaks into `structured_content`.
 | Market data | `yfinance` | Free NSE/BSE access without API keys |
 | Async DB (college) | `aiosqlite` | Non-blocking SQLite on the event loop |
 | In-memory DB (pincode) | `duckdb` | Fast analytical SQL over CSV; ms-latency per query |
+| News feeds | `feedparser` + `httpx` | Concurrent RSS fetching and public article requests |
+| Article extraction | `trafilatura` | Full-text extraction from news article pages |
 | Validation | `pydantic` v2 | `model_dump(mode="json")` gives safe JSON; `_SafeModel` base adds NaN/bytes stripping |
 | Config | `python-dotenv` | Per-process env vars from `.env` |
 | Client | `fastmcp.Client` + `StdioTransport` | One transport per server, `sys.executable` for venv parity |
@@ -350,15 +381,18 @@ Local-MCP-Severs/
 │   ├── indian_stock_market_mcp.py     # Stock MCP server (7 tools)
 │   ├── college_mcp.py                 # College MCP server (9 tools)
 │   ├── india_pincode_directory_mcp.py # Pincode MCP server (1 tool)
+│   ├── news_pulse_mcp.py             # News MCP server (2 tools)
 │   ├── mcp.json                       # Catalog — "python" from PATH (Inspector, dev)
 │   └── ollama_mcp.json                # Catalog — venv interpreter, absolute paths (mcphost, launchers)
 ├── model/
 │   ├── __init__.py
 │   ├── stock_models.py                # 10 Pydantic models + 7 markdown renderers
 │   ├── college_models.py              # 14 Pydantic models + 9 markdown renderers
-│   └── pincode_model.py               # PincodeRecord
+│   ├── pincode_model.py               # PincodeRecord
+│   └── news_models.py                 # Locale, article and feed models
 ├── data/
-│   └── india_pincode_directory_DEC_2026.csv
+│   ├── india_pincode_directory_DEC_2026.csv
+│   └── news_feeds.json                # Country-to-RSS feed configuration
 ├── Database-setup/
 │   ├── college_csv_data/              # CSVs
 │   ├── load_and_query.py              # Loader
@@ -371,8 +405,8 @@ Local-MCP-Severs/
 │   ├── test_stock_server.py           # yfinance mocked, 7 tools
 │   ├── test_college_server.py         # temp SQLite, 9 tools
 │   ├── test_pincode_server.py         # temp CSV, 1 tool
-│   ├── test_resources.py              # all 17 resources
-│   ├── test_prompts.py                # all 13 prompts
+│   ├── test_resources.py              # all server resources
+│   ├── test_prompts.py                # all server prompts
 │   └── test_integration.py            # spawns all servers, checks counts (slower)
 ├── college_db/
 │   └── college_university.db          # Generated SQLite
@@ -408,10 +442,13 @@ python Database-setup/load_and_query.py --load
 # 4. Confirm the pincode CSV is present
 Test-Path .\data\india_pincode_directory_DEC_2026.csv   # → True
 
-# 5. Run the end-to-end demo
+# 5. Confirm the news feed configuration is present
+Test-Path .\data\news_feeds.json                         # → True
+
+# 6. Run the end-to-end demo
 python .\registry_demo.py
 
-# 6. Or launch the MCP Inspector
+# 7. Or launch the MCP Inspector
 npx @modelcontextprotocol/inspector --catalog "D:\Tech-Work\AI-Tech\Local-MCP-Severs\mcp_servers\mcp.json"
 ```
 
@@ -436,6 +473,24 @@ All configuration is via environment variables (`.env` in the project root).
 (relative to `PROJECT_ROOT`, resolved via `__file__`). No env var — the path is
 baked into the server. To use a different file, edit `CSV_PATH` at the top of
 `mcp_servers/india_pincode_directory_mcp.py`.
+
+**News feed configuration:** `data/news_feeds.json` maps country codes to RSS
+source lists:
+
+```json
+{
+  "IN": [
+    {"name": "Example News", "url": "https://example.com/rss"}
+  ],
+  "GLOBAL": [
+    {"name": "World News", "url": "https://example.com/world/rss"}
+  ]
+}
+```
+
+Each country key must contain a list of objects with string `name` and `url`
+fields. The path is resolved relative to `PROJECT_ROOT`; a missing file or
+invalid JSON produces a readable tool error.
 
 ### `INDEX_TICKERS` format
 
@@ -470,7 +525,8 @@ npx @modelcontextprotocol/inspector --catalog "D:\Tech-Work\AI-Tech\Local-MCP-Se
 ```
 
 Open the printed URL. In the **Servers** view you should see **`college-info`**,
-**`indian-stock`**, and **`indian-pincode`**. Click each → **Connected**.
+**`indian-stock`**, **`indian-pincode`**, and **`news-pulse`**. Click each →
+**Connected**.
 
 ### 9.1 Tool tests — stock server
 
@@ -519,6 +575,14 @@ structured records** from its single tool.
 *Thane* district appear before matches in other districts. This confirms the
 `CASE _relevance` ordering is working.
 
+### News tool tests
+
+| # | Tool | Arguments | Expected in Results | Expected in Structured Output |
+| --- | --- | --- | --- | --- |
+| N1 | `detect_user_locale` | `{}` | `## Your Detected Location` with country/code/region/city | `{"country_code":"…","country":"…","region":"…","city":"…"}` |
+| N2 | `fetch_top_local_news` | `{"country_code":"IN","include_full_article":true,"limit":3}` | `## Top News for IN — N stories` and article sections | `{"country_code":"IN","count":N,"articles":[{"source":…,"title":…,"link":…,"extraction_mode":…}]}` |
+| N3 | `fetch_top_local_news` | `{"include_full_article":false,"limit":3}` | Auto-detects locale and returns RSS-only article rows | `extraction_mode` is `rss_snippet_only` |
+
 ### 9.4 Error-path tests — every one should return markdown, not crash
 
 | # | Server | Tool | Arguments | Expected in Results |
@@ -562,6 +626,12 @@ templated ones take a parameter in the UI.
 | R16 | pincode | `pincode://states` | JSON array of `{"state":…,"records":N}` sorted desc |
 | R17 | pincode | `pincode://state/TELANGANA` | JSON with district breakdown, or `{"error":…}` for unknown state |
 | R18 | pincode | `pincode://pincode/504273` | JSON with `count` + `records` array, or `{"error":…}` for unknown PIN |
+| R19 | news | `news://supported` | News server capability overview |
+| R20 | news | `news://countries` | Configured country codes and feed counts |
+| R21 | news | `news://sources` | Markdown table of every configured RSS source |
+| R22 | news | `news://sources/IN` | India sources only |
+| R23 | news | `news://schema` | JSON schema guidance for the news fetch tool |
+| R24 | news | `catalog://tools` | News tools table |
 
 ### 9.6 Prompt tests
 
@@ -584,18 +654,21 @@ for a downstream LLM).
 | P11 | pincode | `state_overview_prompt` | `{"state":"TELANGANA"}` | `Summarise the postal network for TELANGANA.` |
 | P12 | pincode | `pincode_validation_prompt` | `{"codes":"504273,400001"}` | `Validate the following PIN codes against the India Pincode Directory:` |
 | P13 | pincode | `nearby_analysis_prompt` | `{"pincode":"504273"}` | `Analyse post offices near PIN code 504273 (approximate radius: 50 km).` |
+| P14 | news | `summarize_local_news` | `{"country_code":"IN"}` | `Use the fetch_top_local_news tool for country code 'IN'` |
 
 ### 9.7 Quick pass/fail checklist
 
-- [ ] All three servers show **Connected** in the Servers view
+- [ ] All four servers show **Connected** in the Servers view
 - [ ] Stock server: **7 tools** listed, **6 resources** (`stocks://*` + `catalog://tools`), **4 prompts**
 - [ ] College server: **9 tools** listed, **6 resources**, **4 prompts**
 - [ ] Pincode server: **1 tool** listed, **6 resources**, **5 prompts**
+- [ ] News server: **2 tools** listed, **6 resources**, **1 prompt**
 - [ ] At least one **stock tool** returns both markdown **and** structured output (use S1)
 - [ ] At least one **college tool** returns both markdown **and** structured output (use C1)
 - [ ] The **pincode tool** returns both markdown **and** structured output (use P1)
-- [ ] One **resource** reads successfully from each server (R8, R14, R6)
-- [ ] One **prompt** expands with your arguments interpolated (P1, P6, P9)
+- [ ] The **news tool** returns both markdown **and** structured output (use N2)
+- [ ] One **resource** reads successfully from each server (R8, R14, R21)
+- [ ] One **prompt** expands with your arguments interpolated (P1, P6, P9, P14)
 - [ ] One **error path** returns a readable markdown error (use E3 or E6)
 
 ---
@@ -613,6 +686,7 @@ async def main():
         "mcp_servers/indian_stock_market_mcp.py",
         "mcp_servers/college_mcp.py",
         "mcp_servers/india_pincode_directory_mcp.py",
+        "mcp_servers/news_pulse_mcp.py",
     ]
     clients, tools, resources, prompts = await create_tool_registry(servers)
     try:
@@ -680,12 +754,18 @@ process needs to start correctly:
       "args": ["D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\mcp_servers\\india_pincode_directory_mcp.py"],
       "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs",
       "type": "stdio"
+    },
+    "news-pulse": {
+      "command": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\.venv\\Scripts\\python.exe",
+      "args": ["D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs\\mcp_servers\\news_pulse_mcp.py"],
+      "cwd": "D:\\Tech-Work\\AI-Tech\\Local-MCP-Severs",
+      "type": "stdio"
     }
   }
 }
 ```
 
-If you clone the repo on a different machine, edit the three absolute paths in
+If you clone the repo on a different machine, edit the four absolute paths in
 each entry (`command`, `args[0]`, `cwd`). Or regenerate the file — see §11.10.
 
 > **Naming note:** the pincode key in the JSON is `indian-Pincode`
@@ -749,10 +829,11 @@ Loading Ollama model...
 Connected to MCP server: college-info
 Connected to MCP server: indian-stock
 Connected to MCP server: indian-Pincode
-Loaded 17 tools
+Connected to MCP server: news-pulse
+Loaded 19 tools
 ```
 
-If you see `Loaded 17 tools` → the wiring is correct. Whether the model actually
+If you see `Loaded 19 tools` → the wiring is correct. Whether the model actually
 *calls* the tools is a separate question (§11.6).
 
 **What you should NOT see:**
@@ -789,7 +870,8 @@ $ mcphost -m ollama:qwen2.5-fast:latest --config "D:\Tech-Work\AI-Tech\Local-MCP
 Connected to MCP server: college-info
 Connected to MCP server: indian-stock
 Connected to MCP server: indian-Pincode
-Loaded 17 tools
+Connected to MCP server: news-pulse
+Loaded 19 tools
 
 You › Give me the latest quote for HDFCBANK.
 
@@ -951,10 +1033,10 @@ If you clone the repo on a new machine, the paths inside `ollama_mcp.json` will
 not match. Easiest fix — run this from the repo root to print the correct JSON:
 
 ```powershell
-python -c "import json, sys; print(json.dumps({'mcpServers': {k: {'command': sys.executable, 'args': [fr'<repo>\mcp_servers\{file}'], 'cwd': r'<repo>'} for k, file in [('college-info','college_mcp.py'), ('indian-stock','indian_stock_market_mcp.py'), ('indian-pincode','india_pincode_directory_mcp.py')]}}, indent=2))"
+python -c "import json, sys; print(json.dumps({'mcpServers': {k: {'command': sys.executable, 'args': [fr'<repo>\mcp_servers\{file}'], 'cwd': r'<repo>'} for k, file in [('college-info','college_mcp.py'), ('indian-stock','indian_stock_market_mcp.py'), ('indian-pincode','india_pincode_directory_mcp.py'), ('news-pulse','news_pulse_mcp.py')]}}, indent=2))"
 ```
 
-Or just hand-edit the three absolute paths in each entry:
+Or just hand-edit the four absolute paths in each entry:
 
 - `command` — path to your venv's `python.exe` (`Scripts\python.exe` on
   Windows, `bin/python` on macOS/Linux)
@@ -1034,9 +1116,21 @@ python .\registry_demo.py
 - **No auth.** Like the other servers, this is a local `stdio` subprocess.
   Nothing listens on a port. Do not expose to untrusted users.
 
+### News data
+
+- News articles are fetched from public third-party RSS feeds and article pages.
+  Availability, licensing, permissions and content freshness vary by source.
+- `include_full_article=true` makes additional HTTP requests and extracts text
+  with Trafilatura. Scrape failures are logged and filtered; RSS-only mode can
+  avoid article-page requests.
+- The server does not cache or persist article text, and its configured feed
+  URLs may change or become unavailable.
+- Respect source terms and avoid redistributing restricted content; use links
+  and summaries where full reproduction is not permitted.
+
 ### Deployment boundary
 
-- All three servers are local `stdio` subprocesses. Nothing listens on a TCP
+- All four servers are local `stdio` subprocesses. Nothing listens on a TCP
   port.
 - Do not expose any server or MCP Inspector to untrusted users without a
   security review.
@@ -1071,6 +1165,7 @@ directly to see the real exception:
 python .\mcp_servers\college_mcp.py
 python .\mcp_servers\indian_stock_market_mcp.py
 python .\mcp_servers\india_pincode_directory_mcp.py
+python .\mcp_servers\news_pulse_mcp.py
 ```
 
 You will get the full traceback on stderr. The MCP client does not surface
@@ -1125,7 +1220,7 @@ child stderr by default — which hides import errors and early crashes.
 - `dump-schema` CLI that generates `describe_table` output as Markdown for
   README embedding.
 - Structured request tracing (spans per tool call in the log).
-- Docker image with all three servers (one container, one `docker run` per
+- Docker image with all four servers (one container, one `docker run` per
   server; `-v` for `college_db/`).
 
 ---

@@ -1,0 +1,40 @@
+{
+  "IN": [
+    { "name": "The Hindu", "url": "https://www.thehindu.com/news/national/feeder/default.rss" },
+    { "name": "The Times of India", "url": "https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms" },
+    { "name": "Indian Express", "url": "https://indianexpress.com/section/india/feed/" },
+    { "name": "India Today", "url": "https://www.indiatoday.in/rss/home" },
+    { "name": "Hindustan Times", "url": "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml" },
+    { "name": "DNA India", "url": "https://www.dnaindia.com/feeds/india.xml" }
+  ],
+  "US": [
+    { "name": "NPR News", "url": "https://feeds.npr.org/1001/rss.xml" },
+    { "name": "NYTimes Home", "url": "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml" },
+    { "name": "CBS News US", "url": "https://www.cbsnews.com/latest/rss/us" },
+    { "name": "CBS News Politics", "url": "https://www.cbsnews.com/latest/rss/politics" },
+    { "name": "NBC News", "url": "https://feeds.nbcnews.com/nbcnews/public/news" },
+    { "name": "BBC US", "url": "https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml" },
+    { "name": "The Guardian US", "url": "https://www.theguardian.com/us-news/rss" }
+  ],
+  "GB": [
+    { "name": "BBC UK", "url": "https://feeds.bbci.co.uk/news/uk/rss.xml" },
+    { "name": "The Guardian UK", "url": "https://www.theguardian.com/uk-news/rss" },
+    { "name": "Sky News UK", "url": "https://feeds.skynews.com/feeds/rss/uk.xml" },
+    { "name": "The Independent UK", "url": "https://www.independent.co.uk/news/uk/rss" },
+    { "name": "Evening Standard UK", "url": "https://www.standard.co.uk/rss" }
+  ],
+  "GLOBAL": [
+    { "name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml" },
+    { "name": "Al Jazeera", "url": "https://www.aljazeera.com/xml/rss/all.xml" },
+    { "name": "Reuters World", "url": "https://feeds.reuters.com/reuters/worldNews" },
+    { "name": "AP News", "url": "https://apnews.com/index.rss" }
+  ],
+  "AU": [
+  {"name": "ABC News Australia", "url": "https://www.abc.net.au/news/feed/45910/rss.xml"},
+  {"name": "The Guardian AU",    "url": "https://www.theguardian.com/au/rss"},
+  {"name": "Sydney Morning Herald", "url": "https://www.smh.com.au/rss/feed.xml"},
+  {"name": "The Age",            "url": "https://www.theage.com.au/rss/feed.xml"},
+  {"name": "News.com.au",        "url": "https://www.news.com.au/feed/"},
+  {"name": "SBS News",           "url": "https://www.sbs.com.au/news/feed"}
+  ]
+}

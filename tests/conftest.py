@@ -7,6 +7,7 @@ All tests are OFFLINE:
 """
 
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -29,6 +30,22 @@ os.environ.setdefault(
 )
 os.environ.setdefault("LOG_LEVEL", "WARNING")
 os.environ.setdefault("LOG_FILE", "")  # disables file logging in tests
+
+
+@pytest.fixture
+def tmp_path():
+    """Provide an isolated temp directory without pytest's stale Windows base."""
+    try:
+        path = Path(tempfile.mkdtemp(prefix="local_mcp_test_"))
+    except OSError:
+        fallback = PROJECT_ROOT / ".pytest_tmp"
+        fallback.mkdir(parents=True, exist_ok=True)
+        path = Path(tempfile.mkdtemp(prefix="local_mcp_test_", dir=fallback))
+    yield path
+    try:
+        shutil.rmtree(path)
+    except OSError:
+        pass
 
 
 # ════════════════════════════════════════════════════════════════
@@ -133,7 +150,6 @@ INSERT INTO staff VALUES ('S001', 'C001');
 INSERT INTO departments VALUES ('D001', 'C001'), ('D002', 'C001');
 """
 
-
 @pytest.fixture(scope="session")
 def college_db_path():
     """Session-scoped temp SQLite DB with the minimal schema + seed."""
@@ -196,8 +212,11 @@ def _tool_funcs(server_module):
         "fee_defaulters",
         "college_summary",
         "list_sources",
-        # pincode server  ← NEW
+        # pincode server
         "search_pincode_directory",
+        # news
+        "detect_user_locale",
+        "fetch_top_local_news",
     ]
     return {
         name: getattr(server_module, name)
@@ -229,6 +248,7 @@ def stock_tools(stock_server):
 # ════════════════════════════════════════════════════════════════
 # Fake yfinance
 # ════════════════════════════════════════════════════════════════
+
 
 @pytest.fixture
 def fake_yfinance(stock_server, monkeypatch):
@@ -292,12 +312,11 @@ def fake_yfinance(stock_server, monkeypatch):
             dates = pd.date_range("2024-01-01", periods=5, freq="D")
             return pd.DataFrame(
                 {
-                    "Open":   [100.0, 101.0, 102.0, 103.0, 104.0],
-                    "High":   [102.0, 103.0, 104.0, 105.0, 106.0],
-                    "Low":    [99.0,  100.0, 101.0, 102.0, 103.0],
-                    "Close":  [101.0, 102.0, 103.0, 104.0, 105.0],
-                    "Volume": [1_000_000, 1_100_000, 1_200_000,
-                               1_300_000, 1_400_000],
+                    "Open": [100.0, 101.0, 102.0, 103.0, 104.0],
+                    "High": [102.0, 103.0, 104.0, 105.0, 106.0],
+                    "Low": [99.0, 100.0, 101.0, 102.0, 103.0],
+                    "Close": [101.0, 102.0, 103.0, 104.0, 105.0],
+                    "Volume": [1_000_000, 1_100_000, 1_200_000, 1_300_000, 1_400_000],
                 },
                 index=dates,
             )
@@ -307,8 +326,8 @@ def fake_yfinance(stock_server, monkeypatch):
             dates = pd.date_range("2024-01-15", periods=2, freq="D")
             return pd.DataFrame(
                 {
-                    "Dividends":     [5.0, 3.0],
-                    "Stock Splits":  [0.0, 0.0],
+                    "Dividends": [5.0, 3.0],
+                    "Stock Splits": [0.0, 0.0],
                     "Capital Gains": [0.0, 0.0],
                 },
                 index=dates,
@@ -316,6 +335,7 @@ def fake_yfinance(stock_server, monkeypatch):
 
     monkeypatch.setattr(stock_server.yf, "Ticker", FakeTicker)
     return FakeTicker
+
 
 # ════════════════════════════════════════════════════════════════
 # Pincode server fixtures — deterministic test dataset
@@ -352,9 +372,9 @@ def pincode_server(tmp_path, monkeypatch):
     from pathlib import Path
 
     real_csv = (
-            Path(__file__).resolve().parent.parent
-            / "data"
-            / "india_pincode_directory_DEC_2026.csv"
+        Path(__file__).resolve().parent.parent
+        / "data"
+        / "india_pincode_directory_DEC_2026.csv"
     )
     if not real_csv.exists():
         pytest.skip(f"Pincode CSV not found at {real_csv}")
@@ -362,9 +382,9 @@ def pincode_server(tmp_path, monkeypatch):
     csv_path = tmp_path / "pincode_test.csv"
     csv_path.write_text(_PINCODE_TEST_CSV, encoding="utf-8")
 
-    from mcp_servers import india_pincode_directory_mcp as server
-
     import duckdb
+
+    from mcp_servers import india_pincode_directory_mcp as server
 
     test_con = duckdb.connect(":memory:")
     test_con.execute(
@@ -379,3 +399,94 @@ def pincode_server(tmp_path, monkeypatch):
 def pincode_tools(pincode_server):
     """Dict of {tool_name: raw_fn} for the pincode server."""
     return _tool_funcs(pincode_server)
+# ════════════════════════════════════════════════════════════════
+# News server fixtures
+# ════════════════════════════════════════════════════════════════
+
+import json as _json
+
+_NEWS_TEST_FEEDS = {
+    "IN": [
+        {"name": "Source A", "url": "https://a.example/rss"},
+        {"name": "Source B", "url": "https://b.example/rss"},
+        {"name": "Source C", "url": "https://c.example/rss"},
+        {"name": "Source D", "url": "https://d.example/rss"},
+        {"name": "Source E", "url": "https://e.example/rss"},
+        {"name": "Source F", "url": "https://f.example/rss"},
+    ],
+    "US": [{"name": "US Source", "url": "https://us.example/rss"}],
+    "GLOBAL": [{"name": "Global Source", "url": "https://global.example/rss"}],
+}
+
+
+@pytest.fixture
+def news_feeds_file():
+    """Temp news_feeder.json with a 6-feed IN list for interleave tests."""
+    try:
+        tmp_path = Path(tempfile.mkdtemp(prefix="news_feeds_"))
+    except OSError:
+        fallback = PROJECT_ROOT / ".pytest_tmp"
+        fallback.mkdir(parents=True, exist_ok=True)
+        tmp_path = Path(tempfile.mkdtemp(prefix="news_feeds_", dir=fallback))
+
+    path = tmp_path / "news_feeder.json"
+    path.write_text(_json.dumps(_NEWS_TEST_FEEDS), encoding="utf-8")
+    yield path
+    shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+@pytest.fixture
+def news_server(news_feeds_file, monkeypatch):
+    """Import the news server with FEEDS_PATH pointed at the test JSON."""
+    from mcp_servers import news_pulse_mcp as server
+
+    monkeypatch.setattr(server, "FEEDS_PATH", news_feeds_file)
+    return server
+
+
+@pytest.fixture
+def news_tools(news_server):
+    return _tool_funcs(news_server)
+
+
+@pytest.fixture
+def fake_httpx(news_server, monkeypatch):
+    """Mock httpx.AsyncClient with per-URL responses.
+
+    Populate ``fake_httpx["responses"][url] = fake_httpx["FakeResponse"](...)"``
+    in a test before calling any tool.
+    """
+    state = {"responses": {}, "calls": []}
+
+    class FakeResponse:
+        def __init__(self, text="", json_data=None, status=200):
+            self.text = text
+            self._json = json_data
+            self.status_code = status
+
+        def json(self):
+            if self._json is None:
+                raise ValueError("Response has no JSON payload")
+            return self._json
+
+        def raise_for_status(self):
+            pass  # always succeeds in tests
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, **kwargs):
+            state["calls"].append(url)
+            return state["responses"].get(url, FakeResponse(text="<html></html>"))
+
+    monkeypatch.setattr(news_server.httpx, "AsyncClient", FakeAsyncClient)
+    state["FakeResponse"] = FakeResponse
+    state["FakeAsyncClient"] = FakeAsyncClient
+    return state
