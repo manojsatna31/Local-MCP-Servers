@@ -12,8 +12,7 @@ from __future__ import annotations
 
 import math
 
-from pydantic import BaseModel, Field, field_validator
-
+from pydantic import BaseModel, field_validator
 
 # ════════════════════════════════════════════════════════════════
 # Formatting helpers
@@ -309,8 +308,7 @@ def render_fee_defaulters(fd: FeeDefaulterList) -> str:
     ]
     if not fd.defaulters:
         lines.append(
-            "_No students match the threshold. "
-            "Try lowering `min_outstanding`._"
+            "_No students match the threshold. Try lowering `min_outstanding`._"
         )
         return "\n".join(lines)
     lines += [

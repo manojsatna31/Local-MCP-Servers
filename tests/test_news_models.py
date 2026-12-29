@@ -156,14 +156,12 @@ def test_render_news_single_article():
         ],
     )
     md = render_news(feed)
-    assert "## Top News for IN — 1 stories" in md
-    assert "### 1. Big story" in md
-    assert "**Source:** The Hindu" in md
-    assert "**Mode:** full_article" in md
-    assert "**Link:** https://example.com/1" in md
+    assert "### Top News for IN — 1 stories" in md
+    assert "#### 1. Big story" in md
     assert "Full body text of the article." in md
-    # Index table row
-    assert "| 1 | The Hindu | Big story | full_article |" in md
+    assert "**Source:**" not in md
+    assert "**Mode:**" not in md
+    assert "**Link:**" not in md
 
 
 def test_render_news_multiple_articles():
@@ -186,9 +184,9 @@ def test_render_news_multiple_articles():
         ],
     )
     md = render_news(feed)
-    assert "## Top News for US — 2 stories" in md
-    assert "### 1. One" in md
-    assert "### 2. Two" in md
+    assert "### Top News for US — 2 stories" in md
+    assert "#### 1. One" in md
+    assert "#### 2. Two" in md
     assert "First body" in md
     assert "Second body" in md
 
@@ -247,13 +245,12 @@ def test_render_news_handles_empty_link():
         ],
     )
     md = render_news(feed)
-    # Link cell is "—" in the index table
-    assert "| — |" in md
-    # No **Link:** line in the detail section
+    assert "| — |" not in md
+    assert "https://example.com" not in md
     assert "**Link:**" not in md
 
 
-def test_render_news_escapes_pipes_in_title():
+def test_render_news_displays_pipes_in_title():
     feed = NewsFeed(
         country_code="IN",
         count=1,
@@ -267,7 +264,7 @@ def test_render_news_escapes_pipes_in_title():
         ],
     )
     md = render_news(feed)
-    assert "Breaking \\| Big \\| News" in md
+    assert "Breaking | Big | News" in md
 
 
 def test_render_news_includes_footer():

@@ -19,11 +19,23 @@ _PROJECT_ROOT = _SCRIPT.parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
+
+# DB_PATH = os.getenv("COLLEGE_DB_PATH", "college_db/college_university.db")
+_raw_db = os.getenv("COLLEGE_DB_PATH", "college_db/college_university.db")
+_db_p = Path(_raw_db)
+DB_PATH = _db_p if _db_p.is_absolute() else (_PROJECT_ROOT / _db_p).resolve()
+
+
 from fastmcp import FastMCP
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
 from logging_setup import get_logger
+
+logger = get_logger("college_mcp")
+
+logger.debug(f"DB_PATH:{DB_PATH}")
+
 from model.college_models import (
     CollegeList,
     CollegeResponse,
@@ -51,12 +63,6 @@ from model.college_models import (
 )
 
 mcp = FastMCP("College Info Server")
-logger = get_logger("college_mcp")
-
-# DB_PATH = os.getenv("COLLEGE_DB_PATH", "college_db/college_university.db")
-_raw_db = os.getenv("COLLEGE_DB_PATH", "college_db/college_university.db")
-_db_p = Path(_raw_db)
-DB_PATH = _db_p if _db_p.is_absolute() else (_PROJECT_ROOT / _db_p).resolve()
 
 
 MAX_ROWS = int(os.getenv("COLLEGE_MAX_ROWS", "200"))
@@ -387,7 +393,8 @@ async def student_profile(student_id: str, source: str = "college_main") -> Tool
         )
         return _error_result(f"**Could not query student:** {e}")
 
-    if not rows:
+    row = next(iter(rows), None)
+    if row is None:
         logger.info(
             "student_profile not found",
             extra={"student_id": student_id, "source": source},
@@ -565,7 +572,7 @@ async def college_summary(college_id: str, source: str = "college_main") -> Tool
         )
         return _error_result(f"**College not found:** `{college_id}`")
 
-    summary = CollegeSummaryResponse.model_validate(dict(rows[0]))
+    summary = CollegeSummaryResponse.model_validate(dict(row))
     logger.info(
         "college_summary completed",
         extra={"college_id": college_id, "source": source, "found": True},

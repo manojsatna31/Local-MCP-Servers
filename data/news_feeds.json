@@ -36,5 +36,74 @@
   {"name": "The Age",            "url": "https://www.theage.com.au/rss/feed.xml"},
   {"name": "News.com.au",        "url": "https://www.news.com.au/feed/"},
   {"name": "SBS News",           "url": "https://www.sbs.com.au/news/feed"}
+  ],
+  "IN_MARKET": [
+    {
+      "name": "NSE Announcements",
+      "url": "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml",
+      "category": "corporate",
+      "tier": "official"
+    },
+    {
+      "name": "NSE Corporate Actions",
+      "url": "https://nsearchives.nseindia.com/content/RSS/Corporate_action.xml",
+      "category": "corporate",
+      "tier": "official"
+    },
+    {
+      "name": "NSE Board Meetings",
+      "url": "https://nsearchives.nseindia.com/content/RSS/Board_Meetings.xml",
+      "category": "corporate",
+      "tier": "official"
+    },
+    {
+      "name": "SEBI",
+      "url": "https://www.sebi.gov.in/sebirss.xml",
+      "category": "regulatory",
+      "tier": "official"
+    },
+    {
+      "name": "RBI Press Releases",
+      "url": "https://www.rbi.org.in/pressreleases_rss.xml",
+      "category": "regulatory",
+      "tier": "official"
+    },
+    {
+      "name": "Economic Times Markets",
+      "url": "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms",
+      "category": "markets",
+      "tier": "media"
+    },
+    {
+      "name": "Mint Markets",
+      "url": "https://www.livemint.com/rss/markets",
+      "category": "markets",
+      "tier": "media"
+    },
+    {
+      "name": "Business Standard Markets",
+      "url": "https://www.business-standard.com/rss/markets-106.rss",
+      "category": "markets",
+      "tier": "media"
+    },
+    {
+      "name": "Moneycontrol Market Reports",
+      "url": "https://www.moneycontrol.com/rss/marketreports.xml",
+      "category": "markets",
+      "tier": "media"
+    },
+    {
+      "name": "The Hindu BusinessLine Markets",
+      "url": "https://www.thehindubusinessline.com/markets/feeder/default.rss",
+      "category": "markets",
+      "tier": "media"
+    },
+    {
+      "name": "Economic Times Economy",
+      "url": "https://economictimes.indiatimes.com/economy/rssfeeds/13352306.cms",
+      "category": "economy",
+      "tier": "media"
+    }
   ]
 }
+

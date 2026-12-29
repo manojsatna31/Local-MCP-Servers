@@ -1,9 +1,10 @@
 import asyncio
 
-from mcp_manager import close_servers, create_tool_registry, run_tool
-
+from mcp_manager import close_servers, create_tool_registry
+from fastmcp.client.client import CallToolResult  # for type hint only
 
 # registry_demo.py — add this helper near the top
+
 
 def show_result(result) -> None:
     """Print a CallToolResult in a readable way.
@@ -13,7 +14,6 @@ def show_result(result) -> None:
       structured content so you can see it exists without dumping the
       whole dict.
     """
-    from fastmcp.client.client import CallToolResult  # for type hint only
 
     # FastMCP client always provides .content — a list of TextContent
     text_blocks = [c.text for c in result.content if hasattr(c, "text")]
@@ -28,8 +28,13 @@ def show_result(result) -> None:
     # or .structured_content (raw dict)
     data = getattr(result, "data", None) or getattr(result, "structured_content", None)
     if data:
-        keys = ", ".join(sorted(data.keys())) if isinstance(data, dict) else type(data).__name__
+        keys = (
+            ", ".join(sorted(data.keys()))
+            if isinstance(data, dict)
+            else type(data).__name__
+        )
         print(f"\n_structured_content keys: {keys}_")
+
 
 async def main():
     servers = [
